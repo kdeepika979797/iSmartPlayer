@@ -58,7 +58,7 @@ class ISmartPlayerService : MediaSessionService() {
         super.onCreate()
         val prefs = runBlocking { preferencesDataSource.preferences.first() }
 
-        val renderersFactory = object : NextRenderersFactory(this) {
+        val renderersFactory = object : NextRenderersFactory(this@ISmartPlayerService) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
