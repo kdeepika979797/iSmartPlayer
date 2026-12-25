@@ -21,11 +21,12 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install Android API 36 Platform
-        run: sdkmanager "platforms;android-36" "build-tools;35.0.0"
+        run: |
+          SDKM=$(ls -1 "${ANDROID_HOME}/cmdline-tools/"*/bin/sdkmanager | sort -V | tail -n 1)
+          echo "Using sdkmanager: $SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Cache Gradle packages
         uses: gradle/actions/setup-gradle@v4
