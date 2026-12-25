@@ -31,3 +31,11 @@
 -dontwarn javax.naming.**
 -dontwarn javax.el.**
 -dontwarn net.engio.mbassy.dispatch.el.**
+
+# NextLib Media3 FFmpeg extensions & JNI callbacks
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class androidx.media3.decoder.VideoDecoderOutputBuffer { *; }
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-dontwarn io.github.anilbeesetti.nextlib.**

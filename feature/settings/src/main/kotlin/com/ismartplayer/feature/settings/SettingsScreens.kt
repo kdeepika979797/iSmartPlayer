@@ -1,6 +1,7 @@
 package com.ismartplayer.feature.settings
 
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +26,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,8 +60,7 @@ import androidx.lifecycle.viewModelScope
 import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.DecoderCapabilityInspector
 import com.ismartplayer.core.datastore.SmartPlayerPreferences
-import com.ismartplayer.core.designsystem.theme.AccentPalette
-import com.ismartplayer.core.designsystem.theme.AppThemeMode
+import com.ismartplayer.core.designsystem.components.ThemeGalleryPicker
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.repository.LibraryStateRepository
 import com.ismartplayer.domain.repository.MediaRepository
@@ -282,29 +283,14 @@ fun SettingsScreen(
             item { SettingsGroupTitle("Appearance") }
             item {
                 SettingsCard {
-                    Text("Theme Mode", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(AppThemeMode.entries) { mode ->
-                            FilterChip(
-                                selected = prefs.themeMode == mode.name,
-                                onClick = { viewModel.update { p -> p.copy(themeMode = mode.name) } },
-                                label = { Text(mode.name) }
-                            )
-                        }
-                    }
-                    Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(AccentPalette.entries) { pal ->
-                            FilterChip(
-                                selected = prefs.accentPalette == pal.name,
-                                onClick = { viewModel.update { p -> p.copy(accentPalette = pal.name) } },
-                                label = { Text(pal.displayName.substringBefore(" ")) }
-                            )
-                        }
-                    }
-                    SwitchSetting("Dynamic Material You Colors", "Use wallpaper colors on Android 12+", prefs.dynamicColorsEnabled) {
-                        viewModel.update { p -> p.copy(dynamicColorsEnabled = it) }
-                    }
+                    ThemeGalleryPicker(
+                        selectedModeName = prefs.themeMode,
+                        selectedAccentName = prefs.accentPalette,
+                        dynamicColorsEnabled = prefs.dynamicColorsEnabled,
+                        onSelectMode = { mode -> viewModel.update { p -> p.copy(themeMode = mode.name) } },
+                        onSelectAccent = { pal -> viewModel.update { p -> p.copy(accentPalette = pal.name) } },
+                        onToggleDynamicColors = { enabled -> viewModel.update { p -> p.copy(dynamicColorsEnabled = enabled) } }
+                    )
                 }
             }
 
@@ -469,23 +455,49 @@ fun AboutScreen(onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        "Decoder & Licensing Note: Playback relies on AndroidX Media3 (Apache 2.0) and device MediaCodec hardware/software decoders. Proprietary or patent-encumbered codecs (e.g. DTS, certain AC3/HEVC profiles) depend on device support. Optional FFmpeg extension binaries are intentionally not bundled to respect LGPL/GPL obligations.",
+                        "Decoder & Licensing Note: Playback combines AndroidX Media3 (Apache 2.0), device MediaCodec hardware/software decoders, and NextLib Media3 FFmpeg extensions (nextlib-media3ext 1.9.3-0.12.0, GPL-3.0) bundling FFmpeg (LGPL-3.0-or-later) software fallback decoders (AAC, MP3/MP2/MP1, AC-3, E-AC-3, TrueHD, DTS/DTS-HD, Vorbis, Opus, FLAC, ALAC, AMR-NB/WB, PCM µ-law/A-law, H.264, H.265/HEVC, MPEG/MPEG-2, VP8, VP9). Other codecs (e.g. AV1, VC-1, WMA, DivX) depend on device MediaCodec support.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             item { Text("Hardware & Software Decoder Matrix", style = MaterialTheme.typography.titleMedium) }
+            val ffmpegFallbackMimes = setOf(
+                "audio/mp4a-latm", "audio/mpeg", "audio/ac3", "audio/eac3", "audio/eac3-joc",
+                "audio/true-hd", "audio/vnd.dts", "audio/vorbis", "audio/opus",
+                "audio/3gpp", "audio/amr-wb", "audio/flac", "audio/alac",
+                "video/avc", "video/hevc", "video/mpeg2", "video/x-vnd.on2.vp8", "video/x-vnd.on2.vp9"
+            )
             items(codecs) { c ->
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+                val hasFfmpegFallback = c.mimeType.lowercase() in ffmpegFallbackMimes
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                ) {
                     Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text(c.label, style = MaterialTheme.typography.titleSmall)
-                            Text(c.preferredDecoderName ?: "Unavailable on this device", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = c.preferredDecoderName
+                                    ?: if (hasFfmpegFallback) "NextLib FFmpeg software fallback" else "Unavailable on this device",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                         Text(
-                            text = when { c.hasHardwareDecoder -> "HW"; c.hasSoftwareDecoder -> "SW"; else -> "N/A" },
-                            color = when { c.hasHardwareDecoder -> Color(0xFF22C55E); c.hasSoftwareDecoder -> Color(0xFFF59E0B); else -> MaterialTheme.colorScheme.error },
+                            text = when {
+                                c.hasHardwareDecoder -> "HW"
+                                c.hasSoftwareDecoder -> "SW"
+                                hasFfmpegFallback -> "FFmpeg"
+                                else -> "N/A"
+                            },
+                            color = when {
+                                c.hasHardwareDecoder -> Color(0xFF22C55E)
+                                c.hasSoftwareDecoder -> Color(0xFFF59E0B)
+                                hasFfmpegFallback -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.error
+                            },
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -497,12 +509,16 @@ fun AboutScreen(onBack: () -> Unit) {
 
 @Composable
 private fun SettingsGroupTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 4.dp))
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 4.dp, top = 6.dp))
 }
 
 @Composable
 private fun SettingsCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+    ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }
 }

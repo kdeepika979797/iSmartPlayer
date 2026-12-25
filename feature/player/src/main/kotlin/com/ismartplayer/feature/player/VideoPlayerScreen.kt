@@ -27,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,17 +39,26 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +71,7 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
@@ -71,6 +82,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -89,13 +101,17 @@ import androidx.compose.material.icons.rounded.Tv
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -118,9 +134,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -188,6 +206,7 @@ fun VideoPlayerScreen(
     var showAudioSheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showBookmarkSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var subtitleQuery by remember { mutableStateOf("") }
     var subtitleLang by remember { mutableStateOf(prefs.defaultSubtitleLanguage) }
     var apiKeyDraft by remember { mutableStateOf("") }
@@ -553,7 +572,10 @@ fun VideoPlayerScreen(
                 icon = Icons.Rounded.BrightnessHigh,
                 fraction = b,
                 label = "${(b * 100).toInt()}%",
-                modifier = Modifier.align(Alignment.CenterStart).padding(start = 36.dp)
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+                    .padding(start = 28.dp)
             )
         }
         volumeOverlay?.let { v ->
@@ -561,14 +583,18 @@ fun VideoPlayerScreen(
                 icon = Icons.AutoMirrored.Rounded.VolumeUp,
                 fraction = v,
                 label = "${(v * 100).toInt()}%",
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 36.dp)
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+                    .padding(end = 28.dp)
             )
         }
         seekOverlayDelta?.let { delta ->
             val target = (seekBasePosMs + delta).coerceIn(0L, state.durationMs.coerceAtLeast(0L))
             Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = RoundedCornerShape(16.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
                 modifier = Modifier.align(Alignment.Center)
             ) {
                 Column(
@@ -582,11 +608,14 @@ fun VideoPlayerScreen(
         }
         if (isLongPressBoosting) {
             Surface(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 64.dp)
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(top = 64.dp)
             ) {
-                Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.FastForward, null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("${Formatters.formatSpeed(prefs.tempSpeedBoost)} Speed Boost", color = Color.White, style = MaterialTheme.typography.labelLarge)
@@ -595,20 +624,25 @@ fun VideoPlayerScreen(
         }
         doubleTapHint?.let { hint ->
             Surface(
-                color = Color.Black.copy(alpha = 0.7f),
+                color = Color.Black.copy(alpha = 0.72f),
                 shape = CircleShape,
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
                 modifier = Modifier.align(Alignment.Center)
             ) {
-                Text(hint, color = Color.White, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp))
+                Text(hint, color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp))
             }
         }
         toastBadge?.let { msg ->
             Surface(
-                color = Color.Black.copy(alpha = 0.8f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 72.dp)
+                color = Color.Black.copy(alpha = 0.84f),
+                shape = RoundedCornerShape(50),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(top = 72.dp, start = 16.dp, end = 16.dp)
             ) {
-                Text(msg, color = Color.White, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                Text(msg, color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
         }
 
@@ -620,17 +654,27 @@ fun VideoPlayerScreen(
         // Error overlay with Retry
         state.errorMessage?.let { err ->
             Surface(
-                color = Color.Black.copy(alpha = 0.86f),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.align(Alignment.Center).padding(32.dp)
+                color = Color(0xE60B0F17),
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier.align(Alignment.Center).padding(28.dp).widthIn(max = 420.dp)
             ) {
                 Column(modifier = Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Playback Error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleLarge)
+                    Text("Playback Error", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(8.dp))
-                    Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    Text(err, color = Color.White, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Tip: If a hardware codec fails, disable Hardware Decoding Priority in Settings → Advanced to force FFmpeg software decoding.",
+                        color = Color.White.copy(alpha = 0.65f),
+                        style = MaterialTheme.typography.bodySmall,
+                        textAlign = TextAlign.Center
+                    )
                     Spacer(Modifier.height(16.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TextButton(onClick = onBack) { Text("Close") }
+                        OutlinedButton(onClick = onBack, border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))) {
+                            Text("Close", color = Color.White)
+                        }
                         Button(onClick = viewModel.engineHolder::retry) {
                             Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
@@ -644,16 +688,26 @@ fun VideoPlayerScreen(
         // Playback Diagnostics HUD
         if (showStats && !isLocked) {
             Surface(
-                color = Color.Black.copy(alpha = 0.65f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.align(Alignment.TopStart).padding(top = 74.dp, start = 16.dp)
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .windowInsetsPadding(WindowInsets.displayCutout)
+                    .padding(top = 74.dp, start = 16.dp, end = 16.dp)
+                    .widthIn(max = 320.dp)
             ) {
                 val st = state.stats
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Decoder: ${if (st.isHardwareDecoder) "HW" else "SW"} (${st.decoderName})", color = Color(0xFF60A5FA), style = MaterialTheme.typography.labelSmall)
-                    Text("Video: ${st.videoCodec} • ${st.resolution} • ${"%.1f".format(st.frameRate)} fps", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Text("Audio: ${st.audioCodec} • ${st.audioSampleRateHz} Hz • ${st.audioChannels}ch", color = Color.White, style = MaterialTheme.typography.labelSmall)
-                    Text("Bitrate: ${Formatters.formatBitrate(st.videoBitrateBps)} • Drops: ${st.droppedFrames} • Buf: ${st.bufferedDurationMs / 1000}s", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall)
+                val decLabel = when {
+                    st.isHardwareDecoder -> "HW"
+                    st.decoderName.contains("ffmpeg", ignoreCase = true) -> "FFmpeg SW"
+                    else -> "SW"
+                }
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Decoder: $decLabel (${st.decoderName})", color = Color(0xFF60A5FA), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Video: ${st.videoCodec} • ${st.resolution} • ${"%.1f".format(st.frameRate)} fps", color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Audio: ${st.audioCodec} • ${st.audioSampleRateHz} Hz • ${st.audioChannels}ch", color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Bitrate: ${Formatters.formatBitrate(st.videoBitrateBps)} • Drops: ${st.droppedFrames} • Buf: ${st.bufferedDurationMs / 1000}s", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -666,10 +720,15 @@ fun VideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         ) {
             if (isLocked) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+                ) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.72f),
+                        color = Color.Black.copy(alpha = 0.78f),
                         shape = CircleShape,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
                         modifier = Modifier
                             .align(Alignment.CenterStart)
                             .padding(start = 24.dp)
@@ -677,176 +736,320 @@ fun VideoPlayerScreen(
                     ) {
                         Row(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.LockOpen, "Unlock", tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text("Unlock", color = Color.White, style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
             } else {
-                Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceBetween) {
-                    // Top Toolbar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.82f), Color.Transparent)))
-                            .padding(horizontal = 10.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                state.currentItem?.title ?: "iSmartPlayer",
-                                color = Color.White,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (state.stats.resolution != "—") {
-                                    Text(state.stats.resolution, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-                                }
-                                Text(
-                                    if (state.stats.isHardwareDecoder) "HW" else "SW",
-                                    color = Color(0xFF22D3EE),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                if (state.sleepTimerRemainingMs > 0L) {
-                                    Text("Sleep ${Formatters.formatDuration(state.sleepTimerRemainingMs)}", color = Color(0xFFF59E0B), style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                        IconButton(onClick = { captureScreenshot() }) {
-                            Icon(Icons.Rounded.CameraAlt, "Screenshot", tint = Color.White)
-                        }
-                        IconButton(onClick = { showBookmarkSheet = true }) {
-                            Icon(Icons.Rounded.BookmarkAdd, "Bookmarks", tint = Color.White)
-                        }
-                        IconButton(onClick = { enterPip() }) {
-                            Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = Color.White)
-                        }
-                        IconButton(onClick = { launchFloatingPlayer() }) {
-                            Icon(Icons.Rounded.Tv, "Floating Player", tint = Color.White)
-                        }
-                        IconButton(onClick = { showStats = !showStats }) {
-                            Icon(Icons.Rounded.Info, "Playback stats", tint = if (showStats) MaterialTheme.colorScheme.primary else Color.White)
-                        }
-                    }
+                val decoderBadge = when {
+                    state.stats.isHardwareDecoder -> "HW"
+                    state.stats.decoderName.contains("ffmpeg", ignoreCase = true) -> "FFmpeg"
+                    else -> "SW"
+                }
 
-                    // Bottom Controls
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isCompact = maxWidth < 600.dp
+
                     Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.88f))))
-                            .padding(horizontal = 14.dp, vertical = 10.dp)
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.SpaceBetween
                     ) {
-                        // Seek bar row
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                            Text(Formatters.formatDuration(state.positionMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                            Slider(
-                                value = state.positionMs.coerceIn(0L, state.durationMs.coerceAtLeast(1L)).toFloat(),
-                                onValueChange = { viewModel.engineHolder.seekTo(it.toLong()) },
-                                valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.3f)
-                                ),
-                                modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
-                            )
-                            Text(Formatters.formatDuration(state.durationMs), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        // Top Toolbar (clean, cutout-safe, zero crowding)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.86f), Color.Transparent)))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.displayCutout)
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(horizontal = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = state.currentItem?.title ?: "iSmartPlayer",
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (state.stats.resolution != "—") {
+                                            PlayerHeaderPill(state.stats.resolution, MaterialTheme.colorScheme.primary)
+                                        }
+                                        PlayerHeaderPill(
+                                            decoderBadge,
+                                            if (state.stats.isHardwareDecoder) Color(0xFF22D3EE) else Color(0xFF34D399)
+                                        )
+                                        if (state.sleepTimerRemainingMs > 0L) {
+                                            PlayerHeaderPill("Sleep ${Formatters.formatDuration(state.sleepTimerRemainingMs)}", Color(0xFFF59E0B))
+                                        }
+                                    }
+                                }
+                                if (!isCompact) {
+                                    IconButton(onClick = { captureScreenshot() }, modifier = Modifier.size(44.dp)) {
+                                        Icon(Icons.Rounded.CameraAlt, "Screenshot", tint = Color.White, modifier = Modifier.size(21.dp))
+                                    }
+                                    IconButton(onClick = { showBookmarkSheet = true }, modifier = Modifier.size(44.dp)) {
+                                        Icon(Icons.Rounded.BookmarkAdd, "Bookmarks", tint = Color.White, modifier = Modifier.size(21.dp))
+                                    }
+                                }
+                                IconButton(onClick = { enterPip() }, modifier = Modifier.size(44.dp)) {
+                                    Icon(Icons.Rounded.PictureInPictureAlt, "Picture-in-Picture", tint = Color.White, modifier = Modifier.size(21.dp))
+                                }
+                                Box {
+                                    IconButton(onClick = { showOverflowMenu = true }, modifier = Modifier.size(44.dp)) {
+                                        Icon(Icons.Rounded.MoreVert, "More player options", tint = Color.White)
+                                    }
+                                    DropdownMenu(
+                                        expanded = showOverflowMenu,
+                                        onDismissRequest = { showOverflowMenu = false }
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text("Capture Screenshot") },
+                                            leadingIcon = { Icon(Icons.Rounded.CameraAlt, null) },
+                                            onClick = { showOverflowMenu = false; captureScreenshot() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Bookmarks") },
+                                            leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null) },
+                                            onClick = { showOverflowMenu = false; showBookmarkSheet = true }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Floating Player") },
+                                            leadingIcon = { Icon(Icons.Rounded.Tv, null) },
+                                            onClick = { showOverflowMenu = false; launchFloatingPlayer() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (showStats) "Hide Stats HUD" else "Show Stats HUD") },
+                                            leadingIcon = { Icon(Icons.Rounded.Info, null) },
+                                            onClick = { showOverflowMenu = false; showStats = !showStats }
+                                        )
+                                        state.currentItem?.let { item ->
+                                            DropdownMenuItem(
+                                                text = { Text("Video Information") },
+                                                leadingIcon = { Icon(Icons.Rounded.Settings, null) },
+                                                onClick = { showOverflowMenu = false; onOpenVideoInfo(item.uri) }
+                                            )
+                                        }
+                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text(if (state.audioOnlyMode) "Switch to Video Mode" else "Audio-Only Mode") },
+                                            leadingIcon = { Icon(Icons.Rounded.Headphones, null) },
+                                            onClick = { showOverflowMenu = false; viewModel.engineHolder.toggleAudioOnlyMode() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Equalizer") },
+                                            leadingIcon = { Icon(Icons.Rounded.Equalizer, null) },
+                                            onClick = { showOverflowMenu = false; onOpenEqualizer() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Subtitle Settings") },
+                                            leadingIcon = { Icon(Icons.Rounded.Subtitles, null) },
+                                            onClick = { showOverflowMenu = false; onOpenSubtitleSettings() }
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Sleep Timer") },
+                                            leadingIcon = { Icon(Icons.Rounded.Bedtime, null) },
+                                            onClick = { showOverflowMenu = false; onOpenSleepTimer() }
+                                        )
+                                    }
+                                }
+                            }
                         }
 
-                        // Primary Transport Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
+                        // Bottom Controls (clean 5-button transport + scrollable action pills)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.9f))))
                         ) {
-                            IconButton(onClick = { isLocked = true }) {
-                                Icon(Icons.Rounded.Lock, "Lock screen", tint = Color.White)
-                            }
-                            IconButton(onClick = viewModel.engineHolder::previous) {
-                                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp))
-                            }
-                            IconButton(onClick = { viewModel.engineHolder.seekRelative(-seekStepMs) }) {
-                                Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(28.dp))
-                            }
-                            IconButton(onClick = { viewModel.engineHolder.stepFrame(false) }) {
-                                Icon(Icons.Rounded.FastRewind, "Step back frame", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(56.dp).clickable { viewModel.engineHolder.togglePlayPause() }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        "Play/Pause",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(34.dp)
+                                // Seek bar row
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = Formatters.formatDuration(state.positionMs),
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        modifier = Modifier.widthIn(min = 42.dp)
+                                    )
+                                    Slider(
+                                        value = state.positionMs.coerceIn(0L, state.durationMs.coerceAtLeast(1L)).toFloat(),
+                                        onValueChange = { viewModel.engineHolder.seekTo(it.toLong()) },
+                                        valueRange = 0f..state.durationMs.coerceAtLeast(1L).toFloat(),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = MaterialTheme.colorScheme.primary,
+                                            activeTrackColor = MaterialTheme.colorScheme.primary,
+                                            inactiveTrackColor = Color.White.copy(alpha = 0.28f)
+                                        ),
+                                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                                    )
+                                    Text(
+                                        text = Formatters.formatDuration(state.durationMs),
+                                        color = Color.White.copy(alpha = 0.9f),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        textAlign = TextAlign.End,
+                                        modifier = Modifier.widthIn(min = 42.dp)
                                     )
                                 }
-                            }
-                            IconButton(onClick = { viewModel.engineHolder.stepFrame(true) }) {
-                                Icon(Icons.Rounded.FastForward, "Step forward frame", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
-                            }
-                            IconButton(onClick = { viewModel.engineHolder.seekRelative(seekStepMs) }) {
-                                Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(28.dp))
-                            }
-                            IconButton(onClick = viewModel.engineHolder::next) {
-                                Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(30.dp))
-                            }
-                            IconButton(onClick = {
-                                val next = viewModel.engineHolder.cycleAspectRatio()
-                                zoomScale = 1f; panX = 0f; panY = 0f
-                                toastBadge = "Aspect: ${next.label}"
-                            }) {
-                                Icon(Icons.Rounded.AspectRatio, "Aspect Ratio", tint = Color.White)
-                            }
-                        }
 
-                        // Secondary Controls Bar
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            PlayerMiniChip(Icons.Rounded.Speed, Formatters.formatSpeed(state.playbackSpeed)) { showSpeedSheet = true }
-                            PlayerMiniChip(Icons.Rounded.Subtitles, "Subs") { showSubtitleSheet = true }
-                            PlayerMiniChip(Icons.Rounded.Audiotrack, "Audio") { showAudioSheet = true }
-                            PlayerMiniChip(Icons.Rounded.Bedtime, "Sleep") { onOpenSleepTimer() }
-                            IconButton(onClick = viewModel.engineHolder::cycleRepeatMode) {
-                                Icon(
-                                    if (state.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                                    "Repeat",
-                                    tint = if (state.repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(onClick = viewModel.engineHolder::toggleShuffle) {
-                                Icon(
-                                    Icons.Rounded.Shuffle,
-                                    "Shuffle",
-                                    tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            IconButton(onClick = {
-                                activity?.let { act ->
-                                    isLandscapeLocked = !isLandscapeLocked
-                                    act.requestedOrientation = if (isLandscapeLocked) {
-                                        ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                                    } else {
-                                        ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                // Primary Transport Row (strictly 5 centered buttons — never overlaps!)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(
+                                        if (isCompact) 12.dp else 24.dp,
+                                        Alignment.CenterHorizontally
+                                    ),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(onClick = viewModel.engineHolder::previous, modifier = Modifier.size(46.dp)) {
+                                        Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp))
                                     }
-                                    toastBadge = if (isLandscapeLocked) "Landscape" else "Portrait"
+                                    IconButton(onClick = { viewModel.engineHolder.seekRelative(-seekStepMs) }, modifier = Modifier.size(46.dp)) {
+                                        Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.Transparent,
+                                        shadowElevation = 6.dp,
+                                        modifier = Modifier
+                                            .size(64.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                Brush.linearGradient(
+                                                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+                                                )
+                                            )
+                                            .clickable { viewModel.engineHolder.togglePlayPause() }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                                contentDescription = "Play/Pause",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(36.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(onClick = { viewModel.engineHolder.seekRelative(seekStepMs) }, modifier = Modifier.size(46.dp)) {
+                                        Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(28.dp))
+                                    }
+                                    IconButton(onClick = viewModel.engineHolder::next, modifier = Modifier.size(46.dp)) {
+                                        Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(30.dp))
+                                    }
                                 }
-                            }) {
-                                Icon(Icons.Rounded.ScreenRotation, "Rotate", tint = Color.White, modifier = Modifier.size(20.dp))
+
+                                // Secondary Scrollable Pill Bar (all extras cleanly spaced)
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    contentPadding = PaddingValues(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    item {
+                                        PlayerMiniChip(Icons.Rounded.Lock, "Lock") { isLocked = true }
+                                    }
+                                    item {
+                                        PlayerMiniChip(Icons.Rounded.AspectRatio, state.aspectRatioMode.label) {
+                                            val next = viewModel.engineHolder.cycleAspectRatio()
+                                            zoomScale = 1f; panX = 0f; panY = 0f
+                                            toastBadge = "Aspect: ${next.label}"
+                                        }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = Icons.Rounded.Speed,
+                                            label = Formatters.formatSpeed(state.playbackSpeed),
+                                            highlighted = abs(state.playbackSpeed - 1f) > 0.04f
+                                        ) { showSpeedSheet = true }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = Icons.Rounded.Subtitles,
+                                            label = "Subs",
+                                            highlighted = state.subtitlesEnabled
+                                        ) { showSubtitleSheet = true }
+                                    }
+                                    item {
+                                        PlayerMiniChip(Icons.Rounded.Audiotrack, "Audio") { showAudioSheet = true }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = Icons.Rounded.ScreenRotation,
+                                            label = if (isLandscapeLocked) "Landscape" else "Rotate"
+                                        ) {
+                                            activity?.let { act ->
+                                                isLandscapeLocked = !isLandscapeLocked
+                                                act.requestedOrientation = if (isLandscapeLocked) {
+                                                    ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                                } else {
+                                                    ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                                }
+                                                toastBadge = if (isLandscapeLocked) "Landscape" else "Portrait"
+                                            }
+                                        }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = if (state.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                            label = when (state.repeatMode) {
+                                                RepeatModeOption.OFF -> "Repeat"
+                                                RepeatModeOption.ONE -> "One"
+                                                RepeatModeOption.ALL -> "All"
+                                            },
+                                            highlighted = state.repeatMode != RepeatModeOption.OFF
+                                        ) { viewModel.engineHolder.cycleRepeatMode() }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = Icons.Rounded.Shuffle,
+                                            label = "Shuffle",
+                                            highlighted = state.shuffleEnabled
+                                        ) { viewModel.engineHolder.toggleShuffle() }
+                                    }
+                                    item {
+                                        PlayerMiniChip(
+                                            icon = Icons.Rounded.Bedtime,
+                                            label = if (state.sleepTimerRemainingMs > 0L) Formatters.formatDuration(state.sleepTimerRemainingMs) else "Sleep",
+                                            highlighted = state.sleepTimerRemainingMs > 0L
+                                        ) { onOpenSleepTimer() }
+                                    }
+                                    item {
+                                        PlayerMiniChip(Icons.Rounded.FastRewind, "Frame -") {
+                                            viewModel.engineHolder.stepFrame(false)
+                                        }
+                                    }
+                                    item {
+                                        PlayerMiniChip(Icons.Rounded.FastForward, "Frame +") {
+                                            viewModel.engineHolder.stepFrame(true)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -858,7 +1061,7 @@ fun VideoPlayerScreen(
     // Speed Sheet (0.25x - 4.0x)
     if (showSpeedSheet) {
         ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Playback Speed (${Formatters.formatSpeed(state.playbackSpeed)})", style = MaterialTheme.typography.titleLarge)
                 Slider(
                     value = state.playbackSpeed,
@@ -872,13 +1075,13 @@ fun VideoPlayerScreen(
                             FilterChip(
                                 selected = abs(state.playbackSpeed - spd) < 0.04f,
                                 onClick = { viewModel.engineHolder.setPlaybackSpeed(spd) },
-                                label = { Text(Formatters.formatSpeed(spd)) },
+                                label = { Text(Formatters.formatSpeed(spd), maxLines = 1) },
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(16.dp))
             }
         }
     }
@@ -886,34 +1089,41 @@ fun VideoPlayerScreen(
     // Subtitle Sheet (Embedded + External + File Picker + VLC-style Download + Sync Delay)
     if (showSubtitleSheet) {
         ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Subtitles", style = MaterialTheme.typography.titleLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
-                        label = { Text("Pick File") },
-                        leadingIcon = { Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp)) }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            subtitleQuery = state.currentItem?.title.orEmpty()
-                            viewModel.refreshApiKeyStatus()
-                            showSubtitleSheet = false
-                            showSubtitleSearchDialog = true
-                        },
-                        label = { Text("Download") },
-                        leadingIcon = { Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(16.dp)) }
-                    )
-                    FilterChip(
-                        selected = false,
-                        onClick = { showSubtitleSheet = false; onOpenSubtitleSettings() },
-                        label = { Text("Style") },
-                        leadingIcon = { Icon(Icons.Rounded.Settings, null, modifier = Modifier.size(16.dp)) }
-                    )
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
+                            label = { Text("Pick File") },
+                            leadingIcon = { Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = {
+                                subtitleQuery = state.currentItem?.title.orEmpty()
+                                viewModel.refreshApiKeyStatus()
+                                showSubtitleSheet = false
+                                showSubtitleSearchDialog = true
+                            },
+                            label = { Text("Download") },
+                            leadingIcon = { Icon(Icons.Rounded.CloudDownload, null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = false,
+                            onClick = { showSubtitleSheet = false; onOpenSubtitleSettings() },
+                            label = { Text("Style") },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, null, modifier = Modifier.size(16.dp)) }
+                        )
+                    }
                 }
 
+                HorizontalDivider()
                 Text("Subtitle Sync Delay: ${Formatters.formatDelayMs(state.subtitleDelayMs)}", style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = state.subtitleDelayMs.toFloat(),
@@ -922,14 +1132,22 @@ fun VideoPlayerScreen(
                 )
 
                 TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(null); showSubtitleSheet = false }) {
-                    Text(if (!state.subtitlesEnabled) "● Disable Subtitles (Active)" else "Disable Subtitles")
+                    if (!state.subtitlesEnabled) {
+                        Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (!state.subtitlesEnabled) "Disable Subtitles (Active)" else "Disable Subtitles")
                 }
 
                 if (state.subtitleTracks.isNotEmpty()) {
                     Text("Embedded Tracks", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     state.subtitleTracks.forEach { t ->
                         TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(t); showSubtitleSheet = false }) {
-                            Text((if (t.isSelected) "● " else "") + t.label)
+                            if (t.isSelected) {
+                                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(t.label)
                         }
                     }
                 }
@@ -937,7 +1155,11 @@ fun VideoPlayerScreen(
                     Text("External / Downloaded", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
                     state.externalSubtitles.forEach { t ->
                         TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(t); showSubtitleSheet = false }) {
-                            Text((if (t.isSelected) "● " else "") + t.label)
+                            if (t.isSelected) {
+                                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(t.label)
                         }
                     }
                 }
@@ -1020,7 +1242,7 @@ fun VideoPlayerScreen(
     // Audio Sheet
     if (showAudioSheet) {
         ModalBottomSheet(onDismissRequest = { showAudioSheet = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Audio Controls", style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mono Audio Downmix")
@@ -1030,6 +1252,7 @@ fun VideoPlayerScreen(
                     Text("Audio-Only Playback")
                     Switch(checked = state.audioOnlyMode, onCheckedChange = { viewModel.engineHolder.toggleAudioOnlyMode() })
                 }
+                HorizontalDivider()
                 Text("Audio Delay: ${Formatters.formatDelayMs(state.audioDelayMs)}", style = MaterialTheme.typography.labelLarge)
                 Slider(
                     value = state.audioDelayMs.toFloat(),
@@ -1042,10 +1265,15 @@ fun VideoPlayerScreen(
                     Text("Open Equalizer")
                 }
                 if (state.audioTracks.isNotEmpty()) {
+                    HorizontalDivider()
                     Text("Audio Tracks", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     state.audioTracks.forEach { t ->
                         TextButton(onClick = { viewModel.engineHolder.selectAudioTrack(t); showAudioSheet = false }) {
-                            Text((if (t.isSelected) "● " else "") + t.label)
+                            if (t.isSelected) {
+                                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(t.label)
                         }
                     }
                 }
@@ -1097,14 +1325,15 @@ fun VideoPlayerScreen(
 
 @Composable
 private fun GestureVerticalPill(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     fraction: Float,
     label: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = Color.Black.copy(alpha = 0.72f),
+        color = Color.Black.copy(alpha = 0.78f),
         shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
         modifier = modifier
     ) {
         Column(
@@ -1135,23 +1364,64 @@ private fun GestureVerticalPill(
 }
 
 @Composable
+private fun PlayerHeaderPill(text: String, accentColor: Color) {
+    Surface(
+        color = accentColor.copy(alpha = 0.2f),
+        shape = RoundedCornerShape(6.dp),
+        border = BorderStroke(0.5.dp, accentColor.copy(alpha = 0.5f))
+    ) {
+        Text(
+            text = text,
+            color = accentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 private fun PlayerMiniChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
+    highlighted: Boolean = false,
     onClick: () -> Unit
 ) {
+    val bgColor = if (highlighted) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+    } else {
+        Color.White.copy(alpha = 0.12f)
+    }
+    val borderColor = if (highlighted) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+    } else {
+        Color.White.copy(alpha = 0.16f)
+    }
     Surface(
-        color = Color.White.copy(alpha = 0.14f),
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier.clickable(onClick = onClick)
+        color = bgColor,
+        shape = RoundedCornerShape(50),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-            Text(label, color = Color.White, style = MaterialTheme.typography.labelSmall)
+            Icon(
+                icon,
+                null,
+                tint = if (highlighted) Color.White else Color.White.copy(alpha = 0.92f),
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1
+            )
         }
     }
 }

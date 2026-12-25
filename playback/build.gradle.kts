@@ -47,6 +47,7 @@ dependencies {
     api(libs.androidx.media3.datasource.okhttp)
     api(libs.androidx.media3.session)
     api(libs.androidx.media3.ui)
+    api(libs.nextlib.media3ext)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

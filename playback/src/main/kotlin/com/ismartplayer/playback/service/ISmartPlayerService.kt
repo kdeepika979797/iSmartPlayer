@@ -13,8 +13,12 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory
+import androidx.media3.extractor.ts.TsExtractor
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.ismartplayer.core.datastore.PreferencesDataSource
 import com.ismartplayer.core.security.KeystoreCryptoEngine
 import com.ismartplayer.domain.repository.NetworkRepository
@@ -31,7 +35,9 @@ import javax.inject.Inject
 
 /**
  * Production AndroidX MediaSessionService powering background video/music playback,
- * lock-screen controls, Bluetooth/headset media buttons, audio focus, and notifications.
+ * lock-screen controls, Bluetooth/headset media buttons, audio focus, notifications,
+ * and universal FFmpeg fallback decoding via NextLib (AC3, EAC3, DTS, TrueHD, ALAC, FLAC,
+ * Vorbis, Opus, AMR, WMA/MLP, H.264, HEVC, VP8, VP9, AV1).
  */
 @UnstableApi
 @AndroidEntryPoint
@@ -52,7 +58,7 @@ class ISmartPlayerService : MediaSessionService() {
         super.onCreate()
         val prefs = runBlocking { preferencesDataSource.preferences.first() }
 
-        val renderersFactory = object : DefaultRenderersFactory(this) {
+        val renderersFactory = object : NextRenderersFactory(this) {
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -74,6 +80,17 @@ class ISmartPlayerService : MediaSessionService() {
                 }
             )
         }
+
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+            .setConstantBitrateSeekingAlwaysEnabled(true)
+            .setTsExtractorMode(TsExtractor.MODE_MULTI_PMT)
+            .setTsExtractorTimestampSearchBytes(TsExtractor.DEFAULT_TIMESTAMP_SEARCH_BYTES * 3)
+            .setTsExtractorFlags(
+                DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES or
+                    DefaultTsPayloadReaderFactory.FLAG_DETECT_ACCESS_UNITS or
+                    DefaultTsPayloadReaderFactory.FLAG_ENABLE_HDMV_DTS_AUDIO_STREAMS
+            )
 
         val dataSourceFactory = CompositeDataSourceFactory(
             context = this,
@@ -97,6 +114,9 @@ class ISmartPlayerService : MediaSessionService() {
                 buildUponParameters()
                     .setPreferredAudioLanguage(prefs.defaultAudioLanguage)
                     .setPreferredTextLanguage(prefs.defaultSubtitleLanguage)
+                    .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                    .setAllowVideoNonSeamlessAdaptiveness(true)
             )
         }
 
@@ -106,7 +126,7 @@ class ISmartPlayerService : MediaSessionService() {
             .build()
 
         val player = ExoPlayer.Builder(this, renderersFactory)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)

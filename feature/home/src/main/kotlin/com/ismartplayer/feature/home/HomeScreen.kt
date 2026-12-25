@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
@@ -80,6 +82,7 @@ import com.ismartplayer.core.designsystem.components.MediaSearchBar
 import com.ismartplayer.core.designsystem.components.MultiSelectActionBar
 import com.ismartplayer.core.designsystem.components.PermissionBanner
 import com.ismartplayer.core.designsystem.components.SectionHeader
+import com.ismartplayer.core.designsystem.components.ThemeGalleryPicker
 import com.ismartplayer.core.designsystem.components.VideoGridCard
 import com.ismartplayer.core.designsystem.components.VideoListRow
 import com.ismartplayer.core.permissions.MediaPermissions
@@ -113,6 +116,7 @@ fun HomeScreen(
     var contextVideo by remember { mutableStateOf<VideoItem?>(null) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showPlaylistDialog by remember { mutableStateOf(false) }
+    var showThemeSheet by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -141,11 +145,11 @@ fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
-                                .clip(RoundedCornerShape(9.dp))
+                                .size(32.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
@@ -163,16 +167,18 @@ fun HomeScreen(
                         Text(
                             text = "iSmartPlayer",
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showThemeSheet = true }) {
+                        Icon(Icons.Rounded.Palette, contentDescription = "Themes")
+                    }
                     IconButton(onClick = onOpenNetwork) {
                         Icon(Icons.Rounded.Stream, contentDescription = "Network Streams")
-                    }
-                    IconButton(onClick = onOpenPrivateFolder) {
-                        Icon(Icons.Rounded.Lock, contentDescription = "Private Folder")
                     }
                     IconButton(onClick = { viewModel.scanMedia() }) {
                         if (state.isScanning) {
@@ -356,6 +362,7 @@ fun HomeScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .width(180.dp)
                                         .clickable {
@@ -554,6 +561,7 @@ fun HomeScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .width(164.dp)
                                         .clickable { onOpenFolder(folder.id) }
@@ -599,6 +607,7 @@ fun HomeScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .width(176.dp)
                                         .clickable {
@@ -645,6 +654,7 @@ fun HomeScreen(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                                     modifier = Modifier
                                         .width(160.dp)
                                         .clickable(onClick = onOpenPlaylists)
@@ -757,14 +767,36 @@ fun HomeScreen(
             }
         )
     }
+    if (showThemeSheet) {
+        ModalBottomSheet(onDismissRequest = { showThemeSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Themes & Accent", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                ThemeGalleryPicker(
+                    selectedModeName = state.themeMode,
+                    selectedAccentName = state.accentPalette,
+                    dynamicColorsEnabled = state.dynamicColorsEnabled,
+                    onSelectMode = { mode -> viewModel.setThemeMode(mode.name) },
+                    onSelectAccent = { pal -> viewModel.setAccentPalette(pal.name) },
+                    onToggleDynamicColors = viewModel::setDynamicColors
+                )
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
 }
 
 @Composable
 private fun QuickHubChip(label: String, icon: ImageVector, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-        modifier = Modifier.clickable(onClick = onClick)
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -772,7 +804,7 @@ private fun QuickHubChip(label: String, icon: ImageVector, onClick: () -> Unit) 
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
     }
 }

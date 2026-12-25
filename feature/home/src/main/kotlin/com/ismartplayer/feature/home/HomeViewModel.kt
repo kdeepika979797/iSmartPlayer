@@ -39,6 +39,9 @@ data class HomeUiState(
     val isScanning: Boolean = false,
     val statusMessage: String? = null,
     val selectedUris: Set<String> = emptySet(),
+    val themeMode: String = "DARK",
+    val accentPalette: String = "ELECTRIC_VIOLET",
+    val dynamicColorsEnabled: Boolean = false,
     val continueWatching: List<PlaybackProgress> = emptyList(),
     val recentlyPlayed: List<PlaybackHistoryItem> = emptyList(),
     val recentlyAdded: List<VideoItem> = emptyList(),
@@ -47,6 +50,15 @@ data class HomeUiState(
     val folders: List<MediaFolder> = emptyList(),
     val musicPreview: List<AudioItem> = emptyList(),
     val playlists: List<Playlist> = emptyList()
+)
+
+private data class SecondaryHomeBundle(
+    val folders: List<MediaFolder>,
+    val songs: List<AudioItem>,
+    val playlists: List<Playlist>,
+    val themeMode: String,
+    val accentPalette: String,
+    val dynamicColorsEnabled: Boolean
 )
 
 @HiltViewModel
@@ -81,9 +93,17 @@ class HomeViewModel @Inject constructor(
     private val secondaryBundle = combine(
         mediaRepository.observeFolders(),
         musicRepository.observeAllSongs(),
-        playlistRepository.observePlaylists()
-    ) { folders, songs, playlists ->
-        Triple(folders, songs.take(10), playlists.take(8))
+        playlistRepository.observePlaylists(),
+        settingsRepository.preferences
+    ) { folders, songs, playlists, prefs ->
+        SecondaryHomeBundle(
+            folders = folders,
+            songs = songs.take(10),
+            playlists = playlists.take(8),
+            themeMode = prefs.themeMode,
+            accentPalette = prefs.accentPalette,
+            dynamicColorsEnabled = prefs.dynamicColorsEnabled
+        )
     }
 
     private val controlsBundle = combine(query, sortOrder, ascending, filter, isGrid) { q, s, a, f, g ->
@@ -123,14 +143,17 @@ class HomeViewModel @Inject constructor(
             isScanning = scanning,
             statusMessage = extra.first,
             selectedUris = extra.second,
+            themeMode = secondary.themeMode,
+            accentPalette = secondary.accentPalette,
+            dynamicColorsEnabled = secondary.dynamicColorsEnabled,
             continueWatching = continueList,
             recentlyPlayed = history,
             recentlyAdded = filtered.take(16),
             favoriteVideos = allVideos.filter { it.isFavorite },
             mostPlayed = mostPlayed,
-            folders = secondary.first.take(10),
-            musicPreview = secondary.second,
-            playlists = secondary.third
+            folders = secondary.folders.take(10),
+            musicPreview = secondary.songs,
+            playlists = secondary.playlists
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())
 
@@ -140,6 +163,18 @@ class HomeViewModel @Inject constructor(
     fun setFilter(value: VideoFilter) { filter.value = value }
     fun toggleViewMode() { isGrid.value = !isGrid.value }
     fun clearMessage() { statusMessage.value = null }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { settingsRepository.update { it.copy(themeMode = mode) } }
+    }
+
+    fun setAccentPalette(palette: String) {
+        viewModelScope.launch { settingsRepository.update { it.copy(accentPalette = palette) } }
+    }
+
+    fun setDynamicColors(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.update { it.copy(dynamicColorsEnabled = enabled) } }
+    }
 
     fun toggleSelection(uri: String) {
         selectedUris.value = selectedUris.value.toMutableSet().also {

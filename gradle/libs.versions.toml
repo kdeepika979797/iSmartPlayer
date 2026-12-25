@@ -27,8 +27,9 @@ room = "2.8.5"
 datastore = "1.2.1"
 work = "2.11.1"
 
-# Multimedia (AndroidX Media3)
-media3 = "1.9.5"
+# Multimedia (AndroidX Media3 + NextLib FFmpeg universal decoders)
+media3 = "1.9.3"
+nextlibMedia3Ext = "1.9.3-0.12.0"
 
 # Images & Networking
 coil = "3.2.0"
@@ -111,6 +112,7 @@ androidx-media3-datasource = { group = "androidx.media3", name = "media3-datasou
 androidx-media3-datasource-okhttp = { group = "androidx.media3", name = "media3-datasource-okhttp", version.ref = "media3" }
 androidx-media3-session = { group = "androidx.media3", name = "media3-session", version.ref = "media3" }
 androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "media3" }
+nextlib-media3ext = { group = "io.github.anilbeesetti", name = "nextlib-media3ext", version.ref = "nextlibMedia3Ext" }
 
 # Image Loading (Coil 3)
 coil-compose = { group = "io.coil-kt.coil3", name = "coil-compose", version.ref = "coil" }
