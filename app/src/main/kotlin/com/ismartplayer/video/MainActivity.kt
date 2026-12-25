@@ -1,0 +1,392 @@
+package com.ismartplayer.video
+
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.ismartplayer.core.common.media.MediaFormats
+import com.ismartplayer.core.datastore.PreferencesDataSource
+import com.ismartplayer.core.datastore.SmartPlayerPreferences
+import com.ismartplayer.core.designsystem.components.MiniPlayerBar
+import com.ismartplayer.core.designsystem.theme.AccentPalette
+import com.ismartplayer.core.designsystem.theme.AppThemeMode
+import com.ismartplayer.core.designsystem.theme.ISmartPlayerTheme
+import com.ismartplayer.core.permissions.MediaPermissions
+import com.ismartplayer.domain.model.MediaType
+import com.ismartplayer.domain.model.PlayableItem
+import com.ismartplayer.feature.folders.FoldersScreen
+import com.ismartplayer.feature.home.HomeScreen
+import com.ismartplayer.feature.library.ContinueWatchingScreen
+import com.ismartplayer.feature.library.DownloadsScreen
+import com.ismartplayer.feature.library.EqualizerScreen
+import com.ismartplayer.feature.library.FavoritesScreen
+import com.ismartplayer.feature.library.HistoryScreen
+import com.ismartplayer.feature.library.PlaylistsScreen
+import com.ismartplayer.feature.library.SleepTimerScreen
+import com.ismartplayer.feature.library.VideoInfoScreen
+import com.ismartplayer.feature.music.MusicPlayerScreen
+import com.ismartplayer.feature.music.MusicScreen
+import com.ismartplayer.feature.network.NetworkScreen
+import com.ismartplayer.feature.player.VideoPlayerScreen
+import com.ismartplayer.feature.privatefolder.PrivateFolderScreen
+import com.ismartplayer.feature.settings.AboutScreen
+import com.ismartplayer.feature.settings.SettingsScreen
+import com.ismartplayer.feature.settings.SubtitleSettingsScreen
+import com.ismartplayer.feature.videos.VideosScreen
+import com.ismartplayer.playback.controller.PlaybackEngineHolder
+import dagger.hilt.android.AndroidEntryPoint
+import java.net.URLDecoder
+import java.net.URLEncoder
+import javax.inject.Inject
+
+object Routes {
+    const val HOME = "home"
+    const val VIDEOS = "videos"
+    const val FOLDERS = "folders"
+    const val MUSIC = "music"
+    const val SETTINGS = "settings"
+
+    const val VIDEO_PLAYER = "video_player"
+    const val MUSIC_PLAYER = "music_player"
+    const val PLAYLISTS = "playlists"
+    const val FAVORITES = "favorites"
+    const val HISTORY = "history"
+    const val CONTINUE_WATCHING = "continue_watching"
+    const val DOWNLOADS = "downloads"
+    const val NETWORK = "network"
+    const val PRIVATE_FOLDER = "private_folder"
+    const val EQUALIZER = "equalizer"
+    const val SLEEP_TIMER = "sleep_timer"
+    const val SUBTITLE_SETTINGS = "subtitle_settings"
+    const val ABOUT = "about"
+    const val VIDEO_INFO = "video_info/{uri}"
+
+    fun videoInfo(uri: String): String = "video_info/${URLEncoder.encode(uri, "UTF-8")}"
+}
+
+private data class BottomTab(val route: String, val label: String, val icon: ImageVector)
+
+private val mainTabs = listOf(
+    BottomTab(Routes.HOME, "Home", Icons.Rounded.Home),
+    BottomTab(Routes.VIDEOS, "Videos", Icons.Rounded.VideoLibrary),
+    BottomTab(Routes.FOLDERS, "Folders", Icons.Rounded.Folder),
+    BottomTab(Routes.MUSIC, "Music", Icons.Rounded.MusicNote),
+    BottomTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings)
+)
+
+@UnstableApi
+@AndroidEntryPoint
+class MainActivity : AppCompatActivity() {
+
+    @Inject lateinit var preferencesDataSource: PreferencesDataSource
+    @Inject lateinit var engineHolder: PlaybackEngineHolder
+
+    private var pendingExternalMedia by mutableStateOf<PlayableItem?>(null)
+
+    private val notificationPermLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* handled gracefully by MediaSessionService */ }
+
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        val notifPerms = MediaPermissions.notificationPermissions()
+        if (notifPerms.isNotEmpty() && !MediaPermissions.currentState(this).hasNotificationPermission) {
+            notificationPermLauncher.launch(notifPerms)
+        }
+
+        handleIncomingIntent(intent)
+
+        setContent {
+            val prefs by preferencesDataSource.preferences.collectAsStateWithLifecycle(initialValue = SmartPlayerPreferences())
+            val windowSizeClass = calculateWindowSizeClass(this)
+            val useRail = windowSizeClass.widthSizeClass != WindowWidthSizeClass.Compact
+
+            val themeMode = runCatching { AppThemeMode.valueOf(prefs.themeMode) }.getOrDefault(AppThemeMode.DARK)
+            val accentPalette = runCatching { AccentPalette.valueOf(prefs.accentPalette) }.getOrDefault(AccentPalette.ELECTRIC_VIOLET)
+
+            ISmartPlayerTheme(
+                themeMode = themeMode,
+                accentPalette = accentPalette,
+                dynamicColor = prefs.dynamicColorsEnabled
+            ) {
+                ISmartPlayerAppRoot(
+                    engineHolder = engineHolder,
+                    useNavigationRail = useRail,
+                    initialExternalItem = pendingExternalMedia,
+                    onConsumeExternalItem = { pendingExternalMedia = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            val uri = intent.data ?: return
+            val mime = intent.type
+            val name = uri.lastPathSegment ?: "External Media"
+            val isAudio = mime?.startsWith("audio/") == true || MediaFormats.isAudioFile(name)
+            val isStream = uri.scheme?.lowercase() in setOf("http", "https", "rtsp")
+            pendingExternalMedia = PlayableItem(
+                id = "ext_${uri.hashCode()}",
+                uri = uri.toString(),
+                title = name,
+                mediaType = when {
+                    isStream -> MediaType.STREAM
+                    isAudio -> MediaType.AUDIO
+                    else -> MediaType.VIDEO
+                },
+                mimeType = mime
+            )
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun ISmartPlayerAppRoot(
+    engineHolder: PlaybackEngineHolder,
+    useNavigationRail: Boolean,
+    initialExternalItem: PlayableItem?,
+    onConsumeExternalItem: () -> Unit
+) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+    val playbackState by engineHolder.uiState.collectAsStateWithLifecycle()
+
+    val showChrome = currentRoute in mainTabs.map { it.route }
+    val showMiniPlayer = showChrome && playbackState.hasActiveMedia
+
+    LaunchedEffect(initialExternalItem) {
+        if (initialExternalItem != null) {
+            engineHolder.playItem(initialExternalItem)
+            val dest = if (initialExternalItem.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
+            navController.navigate(dest)
+            onConsumeExternalItem()
+        }
+    }
+
+    fun playAndOpen(item: PlayableItem, queue: List<PlayableItem> = listOf(item)) {
+        engineHolder.playItem(item, queue)
+        val route = if (item.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
+        navController.navigate(route)
+    }
+
+    fun selectTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    Scaffold(
+        bottomBar = {
+            if (showChrome && !useNavigationRail) {
+                Column {
+                    if (showMiniPlayer) {
+                        MiniPlayerBar(
+                            title = playbackState.currentItem?.title.orEmpty(),
+                            subtitle = playbackState.currentItem?.subtitle.orEmpty().ifBlank { playbackState.currentItem?.mediaType?.name.orEmpty() },
+                            artworkModel = playbackState.currentItem?.artworkUri,
+                            isPlaying = playbackState.isPlaying,
+                            progressFraction = playbackState.progressFraction,
+                            onTogglePlayPause = engineHolder::togglePlayPause,
+                            onNext = engineHolder::next,
+                            onClose = engineHolder::stopAndClear,
+                            onClick = {
+                                val dest = if (playbackState.currentItem?.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
+                                navController.navigate(dest)
+                            }
+                        )
+                    }
+                    NavigationBar {
+                        mainTabs.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = { selectTab(tab.route) },
+                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            if (showChrome && useNavigationRail) {
+                NavigationRail {
+                    mainTabs.forEach { tab ->
+                        NavigationRailItem(
+                            selected = currentRoute == tab.route,
+                            onClick = { selectTab(tab.route) },
+                            icon = { Icon(tab.icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) }
+                        )
+                    }
+                }
+            }
+            Box(modifier = Modifier.weight(1f)) {
+                NavHost(navController = navController, startDestination = Routes.HOME) {
+                    composable(Routes.HOME) {
+                        HomeScreen(
+                            onPlayMedia = ::playAndOpen,
+                            onOpenFolder = { selectTab(Routes.FOLDERS) },
+                            onOpenMusic = { selectTab(Routes.MUSIC) },
+                            onOpenPlaylists = { navController.navigate(Routes.PLAYLISTS) },
+                            onOpenFavorites = { navController.navigate(Routes.FAVORITES) },
+                            onOpenHistory = { navController.navigate(Routes.HISTORY) },
+                            onOpenContinueWatching = { navController.navigate(Routes.CONTINUE_WATCHING) },
+                            onOpenDownloads = { navController.navigate(Routes.DOWNLOADS) },
+                            onOpenNetwork = { navController.navigate(Routes.NETWORK) },
+                            onOpenPrivateFolder = { navController.navigate(Routes.PRIVATE_FOLDER) },
+                            onOpenEqualizer = { navController.navigate(Routes.EQUALIZER) },
+                            onOpenVideoInfo = { uri -> navController.navigate(Routes.videoInfo(uri)) }
+                        )
+                    }
+                    composable(Routes.VIDEOS) {
+                        VideosScreen(
+                            onPlayMedia = ::playAndOpen,
+                            onOpenVideoInfo = { uri -> navController.navigate(Routes.videoInfo(uri)) }
+                        )
+                    }
+                    composable(Routes.FOLDERS) {
+                        FoldersScreen(
+                            onPlayMedia = ::playAndOpen,
+                            onOpenVideoInfo = { uri -> navController.navigate(Routes.videoInfo(uri)) }
+                        )
+                    }
+                    composable(Routes.MUSIC) {
+                        MusicScreen(
+                            onOpenMusicPlayer = { navController.navigate(Routes.MUSIC_PLAYER) },
+                            onOpenPlaylists = { navController.navigate(Routes.PLAYLISTS) },
+                            onOpenEqualizer = { navController.navigate(Routes.EQUALIZER) }
+                        )
+                    }
+                    composable(Routes.SETTINGS) {
+                        SettingsScreen(
+                            onOpenEqualizer = { navController.navigate(Routes.EQUALIZER) },
+                            onOpenSubtitleSettings = { navController.navigate(Routes.SUBTITLE_SETTINGS) },
+                            onOpenPrivateFolder = { navController.navigate(Routes.PRIVATE_FOLDER) },
+                            onOpenAbout = { navController.navigate(Routes.ABOUT) }
+                        )
+                    }
+                    composable(Routes.VIDEO_PLAYER) {
+                        VideoPlayerScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenEqualizer = { navController.navigate(Routes.EQUALIZER) },
+                            onOpenSubtitleSettings = { navController.navigate(Routes.SUBTITLE_SETTINGS) },
+                            onOpenVideoInfo = { uri -> navController.navigate(Routes.videoInfo(uri)) },
+                            onOpenSleepTimer = { navController.navigate(Routes.SLEEP_TIMER) }
+                        )
+                    }
+                    composable(Routes.MUSIC_PLAYER) {
+                        MusicPlayerScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenEqualizer = { navController.navigate(Routes.EQUALIZER) },
+                            onOpenSleepTimer = { navController.navigate(Routes.SLEEP_TIMER) }
+                        )
+                    }
+                    composable(Routes.PLAYLISTS) {
+                        PlaylistsScreen(onBack = { navController.popBackStack() }, onPlayQueue = ::playAndOpen)
+                    }
+                    composable(Routes.FAVORITES) {
+                        FavoritesScreen(onBack = { navController.popBackStack() }, onPlayMedia = ::playAndOpen)
+                    }
+                    composable(Routes.HISTORY) {
+                        HistoryScreen(onBack = { navController.popBackStack() }, onPlayMedia = ::playAndOpen)
+                    }
+                    composable(Routes.CONTINUE_WATCHING) {
+                        ContinueWatchingScreen(onBack = { navController.popBackStack() }, onPlayMedia = ::playAndOpen)
+                    }
+                    composable(Routes.DOWNLOADS) {
+                        DownloadsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Routes.NETWORK) {
+                        NetworkScreen(
+                            onBack = { navController.popBackStack() },
+                            onPlayStream = { stream -> playAndOpen(stream, listOf(stream)) }
+                        )
+                    }
+                    composable(Routes.PRIVATE_FOLDER) {
+                        PrivateFolderScreen(
+                            onBack = { navController.popBackStack() },
+                            onPlayVaultMedia = { item -> playAndOpen(item, listOf(item)) }
+                        )
+                    }
+                    composable(Routes.EQUALIZER) {
+                        EqualizerScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Routes.SLEEP_TIMER) {
+                        SleepTimerScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Routes.SUBTITLE_SETTINGS) {
+                        SubtitleSettingsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Routes.ABOUT) {
+                        AboutScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(
+                        route = Routes.VIDEO_INFO,
+                        arguments = listOf(navArgument("uri") { type = NavType.StringType })
+                    ) { entry ->
+                        val encoded = entry.arguments?.getString("uri").orEmpty()
+                        val decoded = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
+                        VideoInfoScreen(mediaUri = decoded, onBack = { navController.popBackStack() })
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,300 @@
+package com.ismartplayer.playback.audio
+
+import android.media.audiofx.BassBoost
+import android.media.audiofx.Equalizer
+import android.media.audiofx.Virtualizer
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
+import com.ismartplayer.domain.model.EqualizerPresets
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.nio.ByteBuffer
+import javax.inject.Inject
+import javax.inject.Singleton
+
+data class EqualizerBandUi(
+    val index: Short,
+    val centerFreqHz: Int,
+    val levelMb: Short
+)
+
+data class EqualizerSnapshot(
+    val isSupported: Boolean = false,
+    val isEnabled: Boolean = false,
+    val presetName: String = "Normal",
+    val minLevelMb: Short = -1500,
+    val maxLevelMb: Short = 1500,
+    val bands: List<EqualizerBandUi> = emptyList(),
+    val bassBoostSupported: Boolean = false,
+    val bassBoostStrength: Int = 0,
+    val virtualizerSupported: Boolean = false,
+    val virtualizerStrength: Int = 0
+)
+
+@Singleton
+class AudioEffectsManager @Inject constructor() {
+    private var equalizer: Equalizer? = null
+    private var bassBoost: BassBoost? = null
+    private var virtualizer: Virtualizer? = null
+    private var currentSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+
+    private val _state = MutableStateFlow(EqualizerSnapshot())
+    val state: StateFlow<EqualizerSnapshot> = _state.asStateFlow()
+
+    @Synchronized
+    fun attachToSession(
+        audioSessionId: Int,
+        enabled: Boolean,
+        presetName: String,
+        savedBandLevelsCsv: String,
+        bassStrength: Int,
+        virtualizerStrength: Int
+    ) {
+        if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId == 0) return
+        if (currentSessionId == audioSessionId && equalizer != null) {
+            setEnabled(enabled)
+            return
+        }
+        release()
+        currentSessionId = audioSessionId
+
+        val eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
+        val bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
+        val virt = runCatching { Virtualizer(0, audioSessionId) }.getOrNull()
+
+        equalizer = eq
+        bassBoost = bass
+        virtualizer = virt
+
+        if (eq != null) {
+            val range = eq.bandLevelRange
+            val minMb = range.getOrElse(0) { (-1500).toShort() }
+            val maxMb = range.getOrElse(1) { 1500.toShort() }
+            val bandCount = eq.numberOfBands.toInt()
+            val savedLevels = savedBandLevelsCsv.split(',')
+                .mapNotNull { it.trim().toShortOrNull() }
+                .takeIf { it.size == bandCount }
+
+            val targetLevels = savedLevels ?: EqualizerPresets.gainsForPreset(presetName, bandCount, minMb, maxMb)
+            for (i in 0 until bandCount) {
+                runCatching { eq.setBandLevel(i.toShort(), targetLevels[i]) }
+            }
+            runCatching { eq.enabled = enabled }
+        }
+
+        bass?.let {
+            runCatching {
+                it.setStrength(bassStrength.coerceIn(0, 1000).toShort())
+                it.enabled = enabled && bassStrength > 0
+            }
+        }
+        virt?.let {
+            runCatching {
+                it.setStrength(virtualizerStrength.coerceIn(0, 1000).toShort())
+                it.enabled = enabled && virtualizerStrength > 0
+            }
+        }
+
+        publishState(enabled, presetName, bassStrength, virtualizerStrength)
+    }
+
+    @Synchronized
+    fun setEnabled(enabled: Boolean) {
+        runCatching { equalizer?.enabled = enabled }
+        val s = _state.value
+        runCatching { bassBoost?.enabled = enabled && s.bassBoostStrength > 0 }
+        runCatching { virtualizer?.enabled = enabled && s.virtualizerStrength > 0 }
+        _state.value = s.copy(isEnabled = enabled)
+    }
+
+    @Synchronized
+    fun applyPreset(presetName: String) {
+        val eq = equalizer ?: return
+        val range = eq.bandLevelRange
+        val minMb = range.getOrElse(0) { (-1500).toShort() }
+        val maxMb = range.getOrElse(1) { 1500.toShort() }
+        val gains = EqualizerPresets.gainsForPreset(presetName, eq.numberOfBands.toInt(), minMb, maxMb)
+        gains.forEachIndexed { idx, mb ->
+            runCatching { eq.setBandLevel(idx.toShort(), mb) }
+        }
+        val s = _state.value
+        publishState(s.isEnabled, presetName, s.bassBoostStrength, s.virtualizerStrength)
+    }
+
+    @Synchronized
+    fun setBandLevel(bandIndex: Short, levelMb: Short) {
+        val eq = equalizer ?: return
+        runCatching { eq.setBandLevel(bandIndex, levelMb) }
+        val s = _state.value
+        publishState(s.isEnabled, "Custom", s.bassBoostStrength, s.virtualizerStrength)
+    }
+
+    @Synchronized
+    fun setBassBoost(strength: Int) {
+        val clamped = strength.coerceIn(0, 1000)
+        bassBoost?.let {
+            runCatching {
+                it.setStrength(clamped.toShort())
+                it.enabled = _state.value.isEnabled && clamped > 0
+            }
+        }
+        _state.value = _state.value.copy(bassBoostStrength = clamped)
+    }
+
+    @Synchronized
+    fun setVirtualizer(strength: Int) {
+        val clamped = strength.coerceIn(0, 1000)
+        virtualizer?.let {
+            runCatching {
+                it.setStrength(clamped.toShort())
+                it.enabled = _state.value.isEnabled && clamped > 0
+            }
+        }
+        _state.value = _state.value.copy(virtualizerStrength = clamped)
+    }
+
+    fun getBandsCsv(): String = _state.value.bands.joinToString(",") { it.levelMb.toString() }
+
+    private fun publishState(enabled: Boolean, presetName: String, bassStrength: Int, virtStrength: Int) {
+        val eq = equalizer
+        val bands = if (eq != null) {
+            (0 until eq.numberOfBands.toInt()).map { idx ->
+                val shortIdx = idx.toShort()
+                EqualizerBandUi(
+                    index = shortIdx,
+                    centerFreqHz = eq.getCenterFreq(shortIdx) / 1000,
+                    levelMb = eq.getBandLevel(shortIdx)
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val range = eq?.bandLevelRange
+        _state.value = EqualizerSnapshot(
+            isSupported = eq != null,
+            isEnabled = enabled,
+            presetName = presetName,
+            minLevelMb = range?.getOrElse(0) { (-1500).toShort() } ?: (-1500).toShort(),
+            maxLevelMb = range?.getOrElse(1) { 1500.toShort() } ?: 1500.toShort(),
+            bands = bands,
+            bassBoostSupported = bassBoost?.strengthSupported == true,
+            bassBoostStrength = bassStrength,
+            virtualizerSupported = virtualizer?.strengthSupported == true,
+            virtualizerStrength = virtStrength
+        )
+    }
+
+    @Synchronized
+    fun release() {
+        runCatching { equalizer?.release() }
+        runCatching { bassBoost?.release() }
+        runCatching { virtualizer?.release() }
+        equalizer = null
+        bassBoost = null
+        virtualizer = null
+        currentSessionId = C.AUDIO_SESSION_ID_UNSET
+    }
+}
+
+/**
+ * Real Media3 AudioProcessor providing live mono downmix and positive PCM delay synchronization.
+ */
+@UnstableApi
+class AudioDelayAndMonoProcessor : BaseAudioProcessor() {
+
+    @Volatile var monoEnabled: Boolean = false
+    @Volatile var delayMs: Long = 0L
+
+    private var delayBuffer: ByteArray = ByteArray(0)
+    private var writePos: Int = 0
+    private var readPos: Int = 0
+    private var filledBytes: Int = 0
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        if (inputAudioFormat.encoding != C.ENCODING_PCM_16BIT) {
+            return AudioProcessor.AudioFormat.NOT_SET
+        }
+        resetDelayBuffer(inputAudioFormat)
+        return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        writePos = 0
+        readPos = 0
+        filledBytes = 0
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+
+        val bytesPerSampleFrame = inputAudioFormat.bytesPerFrame.coerceAtLeast(2)
+        val channels = inputAudioFormat.channelCount
+        val targetDelayBytes = ((delayMs.coerceIn(0L, MAX_DELAY_MS) *
+            inputAudioFormat.sampleRate * bytesPerSampleFrame) / 1000L).toInt()
+            .let { (it / bytesPerSampleFrame) * bytesPerSampleFrame }
+
+        val work = ByteArray(remaining)
+        inputBuffer.get(work)
+
+        // Real Stereo/Multi-channel -> Mono downmix preserving channel layout
+        if (monoEnabled && channels >= 2) {
+            var i = 0
+            while (i + bytesPerSampleFrame <= work.size) {
+                var sum = 0
+                for (ch in 0 until channels) {
+                    val idx = i + ch * 2
+                    val lo = work[idx].toInt() and 0xFF
+                    val hi = work[idx + 1].toInt()
+                    sum += ((hi shl 8) or lo)
+                }
+                val avg = (sum / channels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                for (ch in 0 until channels) {
+                    val idx = i + ch * 2
+                    work[idx] = (avg and 0xFF).toByte()
+                    work[idx + 1] = ((avg shr 8) and 0xFF).toByte()
+                }
+                i += bytesPerSampleFrame
+            }
+        }
+
+        val outBuf = replaceOutputBuffer(remaining)
+        if (targetDelayBytes <= 0 || delayBuffer.isEmpty()) {
+            outBuf.put(work)
+            outBuf.flip()
+            return
+        }
+
+        val capacity = minOf(targetDelayBytes, delayBuffer.size)
+        for (b in work) {
+            if (filledBytes < capacity) {
+                delayBuffer[writePos] = b
+                writePos = (writePos + 1) % capacity
+                filledBytes++
+                outBuf.put(0)
+            } else {
+                val delayed = delayBuffer[readPos]
+                delayBuffer[writePos] = b
+                readPos = (readPos + 1) % capacity
+                writePos = (writePos + 1) % capacity
+                outBuf.put(delayed)
+            }
+        }
+        outBuf.flip()
+    }
+
+    private fun resetDelayBuffer(format: AudioProcessor.AudioFormat) {
+        val maxBytes = ((MAX_DELAY_MS * format.sampleRate * format.bytesPerFrame) / 1000L).toInt()
+        delayBuffer = ByteArray(maxBytes.coerceAtMost(2 * 1024 * 1024)) // cap at ~2MB
+        writePos = 0
+        readPos = 0
+        filledBytes = 0
+    }
+
+    companion object {
+        private const val MAX_DELAY_MS = 2000L
+    }
+}

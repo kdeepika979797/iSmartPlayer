@@ -1,0 +1,158 @@
+package com.ismartplayer.playback.service
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.ismartplayer.core.datastore.PreferencesDataSource
+import com.ismartplayer.core.security.KeystoreCryptoEngine
+import com.ismartplayer.domain.repository.NetworkRepository
+import com.ismartplayer.domain.repository.PrivateFolderRepository
+import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
+import com.ismartplayer.playback.audio.AudioEffectsManager
+import com.ismartplayer.playback.controller.PlaybackEngineHolder
+import com.ismartplayer.playback.datasource.CompositeDataSourceFactory
+import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import javax.inject.Inject
+
+/**
+ * Production AndroidX MediaSessionService powering background video/music playback,
+ * lock-screen controls, Bluetooth/headset media buttons, audio focus, and notifications.
+ */
+@UnstableApi
+@AndroidEntryPoint
+class ISmartPlayerService : MediaSessionService() {
+
+    @Inject lateinit var okHttpClient: OkHttpClient
+    @Inject lateinit var preferencesDataSource: PreferencesDataSource
+    @Inject lateinit var privateFolderRepository: PrivateFolderRepository
+    @Inject lateinit var cryptoEngine: KeystoreCryptoEngine
+    @Inject lateinit var networkRepository: NetworkRepository
+    @Inject lateinit var audioEffectsManager: AudioEffectsManager
+    @Inject lateinit var engineHolder: PlaybackEngineHolder
+
+    private var mediaSession: MediaSession? = null
+    private val audioProcessor = AudioDelayAndMonoProcessor()
+
+    override fun onCreate() {
+        super.onCreate()
+        val prefs = runBlocking { preferencesDataSource.preferences.first() }
+
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(audioProcessor))
+                    .build()
+            }
+        }.apply {
+            setEnableDecoderFallback(prefs.decoderFallbackEnabled)
+            setExtensionRendererMode(
+                if (prefs.hardwareDecodingEnabled) {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                }
+            )
+        }
+
+        val dataSourceFactory = CompositeDataSourceFactory(
+            context = this,
+            okHttpClient = okHttpClient,
+            privateFolderRepository = privateFolderRepository,
+            cryptoEngine = cryptoEngine,
+            networkRepository = networkRepository
+        )
+
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                prefs.networkBufferMs.coerceAtLeast(3000),
+                (prefs.networkBufferMs * 3).coerceAtMost(90000),
+                1500,
+                3000
+            )
+            .build()
+
+        val trackSelector = DefaultTrackSelector(this).apply {
+            setParameters(
+                buildUponParameters()
+                    .setPreferredAudioLanguage(prefs.defaultAudioLanguage)
+                    .setPreferredTextLanguage(prefs.defaultSubtitleLanguage)
+            )
+        }
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setTrackSelector(trackSelector)
+            .setLoadControl(loadControl)
+            .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+
+        audioProcessor.monoEnabled = prefs.monoAudioEnabled
+        audioProcessor.delayMs = prefs.defaultAudioDelayMs
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val sessionPendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                0,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val sessionBuilder = MediaSession.Builder(this, player)
+        sessionPendingIntent?.let { sessionBuilder.setSessionActivity(it) }
+        mediaSession = sessionBuilder.build()
+
+        engineHolder.attachPlayer(player, audioProcessor)
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+            stopSelf()
+        }
+    }
+
+    override fun onDestroy() {
+        engineHolder.detachPlayer()
+        audioEffectsManager.release()
+        mediaSession?.run {
+            player.release()
+            release()
+        }
+        mediaSession = null
+        super.onDestroy()
+    }
+}
