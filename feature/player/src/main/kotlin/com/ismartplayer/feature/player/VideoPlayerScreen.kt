@@ -56,7 +56,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.AudioTrack
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -817,7 +817,7 @@ fun VideoPlayerScreen(
                         ) {
                             PlayerMiniChip(Icons.Rounded.Speed, Formatters.formatSpeed(state.playbackSpeed)) { showSpeedSheet = true }
                             PlayerMiniChip(Icons.Rounded.Subtitles, "Subs") { showSubtitleSheet = true }
-                            PlayerMiniChip(Icons.Rounded.AudioTrack, "Audio") { showAudioSheet = true }
+                            PlayerMiniChip(Icons.Rounded.Audiotrack, "Audio") { showAudioSheet = true }
                             PlayerMiniChip(Icons.Rounded.Bedtime, "Sleep") { onOpenSleepTimer() }
                             IconButton(onClick = viewModel.engineHolder::cycleRepeatMode) {
                                 Icon(
