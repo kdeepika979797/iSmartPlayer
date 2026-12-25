@@ -29,3 +29,5 @@
 -dontwarn coil3.PlatformContext
 -dontwarn java.lang.management.**
 -dontwarn javax.naming.**
+-dontwarn javax.el.**
+-dontwarn net.engio.mbassy.dispatch.el.**
