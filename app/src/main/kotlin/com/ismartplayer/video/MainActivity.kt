@@ -18,10 +18,13 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -45,8 +49,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
@@ -65,6 +71,9 @@ import com.ismartplayer.core.designsystem.theme.AccentPalette
 import com.ismartplayer.core.designsystem.theme.AnimatedCinemaBackdrop
 import com.ismartplayer.core.designsystem.theme.AppThemeMode
 import com.ismartplayer.core.designsystem.theme.ISmartPlayerTheme
+import com.ismartplayer.core.designsystem.theme.LivingThemeForegroundOverlay
+import com.ismartplayer.core.designsystem.theme.LocalThemeAtmosphere
+import com.ismartplayer.core.designsystem.theme.ThemeSwitchWaveOverlay
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.MediaType
 import com.ismartplayer.domain.model.PlayableItem
@@ -165,7 +174,8 @@ class MainActivity : AppCompatActivity() {
             ISmartPlayerTheme(
                 themeMode = themeMode,
                 accentPalette = accentPalette,
-                dynamicColor = prefs.dynamicColorsEnabled
+                dynamicColor = prefs.dynamicColorsEnabled,
+                effectsLevel = prefs.themeEffectsLevel
             ) {
                 ISmartPlayerAppRoot(
                     engineHolder = engineHolder,
@@ -244,6 +254,7 @@ private fun ISmartPlayerAppRoot(
         }
     }
 
+    val atmosphere = LocalThemeAtmosphere.current
     AnimatedCinemaBackdrop(enabled = currentRoute != Routes.VIDEO_PLAYER) {
         Scaffold(
             containerColor = Color.Transparent,
@@ -274,7 +285,29 @@ private fun ISmartPlayerAppRoot(
                                 }
                             )
                         }
-                        NavigationBar {
+                        // Luminous theme accent hairline above frosted NavigationBar
+                        if (atmosphere.isConceptTheme) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.5.dp)
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                Color.Transparent,
+                                                atmosphere.auraPrimary.copy(alpha = 0.85f),
+                                                atmosphere.auraSecondary.copy(alpha = 0.85f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                            )
+                        }
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(
+                                alpha = if (atmosphere.isConceptTheme) 0.82f else 0.96f
+                            )
+                        ) {
                             mainTabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentRoute == tab.route,
@@ -290,7 +323,11 @@ private fun ISmartPlayerAppRoot(
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                 if (showChrome && useNavigationRail) {
-                    NavigationRail {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(
+                            alpha = if (atmosphere.isConceptTheme) 0.80f else 0.96f
+                        )
+                    ) {
                         mainTabs.forEach { tab ->
                             NavigationRailItem(
                                 selected = currentRoute == tab.route,
@@ -438,5 +475,15 @@ private fun ISmartPlayerAppRoot(
                 }
             }
         }
+        // Living floating characters/motifs (swinging spider + web shots, Doom sigil + sparks, comets, etc.)
+        if (currentRoute != Routes.VIDEO_PLAYER) {
+            LivingThemeForegroundOverlay()
+        }
+        // Energy wave burst whenever switching themes
+        ThemeSwitchWaveOverlay(
+            themeKey = atmosphere.mode.name,
+            primary = atmosphere.auraPrimary,
+            secondary = atmosphere.auraSecondary
+        )
     }
 }

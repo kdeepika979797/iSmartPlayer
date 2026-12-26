@@ -42,6 +42,7 @@ data class HomeUiState(
     val themeMode: String = "DARK",
     val accentPalette: String = "ELECTRIC_VIOLET",
     val dynamicColorsEnabled: Boolean = false,
+    val themeEffectsLevel: String = "CINEMATIC",
     val continueWatching: List<PlaybackProgress> = emptyList(),
     val recentlyPlayed: List<PlaybackHistoryItem> = emptyList(),
     val recentlyAdded: List<VideoItem> = emptyList(),
@@ -58,7 +59,8 @@ private data class SecondaryHomeBundle(
     val playlists: List<Playlist>,
     val themeMode: String,
     val accentPalette: String,
-    val dynamicColorsEnabled: Boolean
+    val dynamicColorsEnabled: Boolean,
+    val themeEffectsLevel: String
 )
 
 @HiltViewModel
@@ -102,7 +104,8 @@ class HomeViewModel @Inject constructor(
             playlists = playlists.take(8),
             themeMode = prefs.themeMode,
             accentPalette = prefs.accentPalette,
-            dynamicColorsEnabled = prefs.dynamicColorsEnabled
+            dynamicColorsEnabled = prefs.dynamicColorsEnabled,
+            themeEffectsLevel = prefs.themeEffectsLevel
         )
     }
 
@@ -146,6 +149,7 @@ class HomeViewModel @Inject constructor(
             themeMode = secondary.themeMode,
             accentPalette = secondary.accentPalette,
             dynamicColorsEnabled = secondary.dynamicColorsEnabled,
+            themeEffectsLevel = secondary.themeEffectsLevel,
             continueWatching = continueList,
             recentlyPlayed = history,
             recentlyAdded = filtered.take(16),
@@ -180,6 +184,10 @@ class HomeViewModel @Inject constructor(
 
     fun setDynamicColors(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.update { it.copy(dynamicColorsEnabled = enabled) } }
+    }
+
+    fun setThemeEffectsLevel(level: String) {
+        viewModelScope.launch { settingsRepository.update { it.copy(themeEffectsLevel = level) } }
     }
 
     fun toggleSelection(uri: String) {

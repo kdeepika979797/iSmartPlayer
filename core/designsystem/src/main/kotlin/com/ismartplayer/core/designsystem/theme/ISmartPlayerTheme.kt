@@ -5,6 +5,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -350,7 +351,11 @@ data class ThemeAtmosphere(
     val auraPrimary: Color = Color(0xFF4F8CFF),
     val auraSecondary: Color = Color(0xFF8B5CF6),
     val isDark: Boolean = true,
-    val isConceptTheme: Boolean = false
+    val isConceptTheme: Boolean = false,
+    val themeEffectsLevel: String = "CINEMATIC",
+    val cardAlpha: Float = 0.94f,
+    val borderGlowColor: Color = Color(0xFF4F8CFF),
+    val sceneTagline: String = ""
 )
 
 val LocalThemeAtmosphere = compositionLocalOf { ThemeAtmosphere() }
@@ -526,11 +531,84 @@ private fun animateThemeColor(target: Color): Color {
     return color
 }
 
+private fun shapesForTheme(mode: AppThemeMode): Shapes = when (mode) {
+    AppThemeMode.LATVERIA_DOOM -> Shapes(
+        extraSmall = CutCornerShape(4.dp),
+        small = CutCornerShape(8.dp),
+        medium = CutCornerShape(12.dp),
+        large = CutCornerShape(16.dp),
+        extraLarge = CutCornerShape(22.dp)
+    )
+    AppThemeMode.SPIDER_VERSE -> Shapes(
+        extraSmall = CutCornerShape(topEnd = 6.dp, bottomStart = 6.dp),
+        small = CutCornerShape(topEnd = 10.dp, bottomStart = 10.dp),
+        medium = CutCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomEnd = 4.dp, bottomStart = 16.dp),
+        large = CutCornerShape(topStart = 6.dp, topEnd = 20.dp, bottomEnd = 6.dp, bottomStart = 20.dp),
+        extraLarge = CutCornerShape(topStart = 8.dp, topEnd = 26.dp, bottomEnd = 8.dp, bottomStart = 26.dp)
+    )
+    AppThemeMode.BLADE_RUNNER -> Shapes(
+        extraSmall = CutCornerShape(topStart = 5.dp, bottomEnd = 5.dp),
+        small = CutCornerShape(topStart = 8.dp, bottomEnd = 8.dp, topEnd = 2.dp, bottomStart = 2.dp),
+        medium = CutCornerShape(topStart = 14.dp, bottomEnd = 14.dp, topEnd = 3.dp, bottomStart = 3.dp),
+        large = CutCornerShape(topStart = 18.dp, bottomEnd = 18.dp, topEnd = 4.dp, bottomStart = 4.dp),
+        extraLarge = CutCornerShape(topStart = 24.dp, bottomEnd = 24.dp, topEnd = 6.dp, bottomStart = 6.dp)
+    )
+    AppThemeMode.SYNTHWAVE_84 -> Shapes(
+        extraSmall = RoundedCornerShape(3.dp),
+        small = RoundedCornerShape(6.dp),
+        medium = RoundedCornerShape(10.dp),
+        large = RoundedCornerShape(14.dp),
+        extraLarge = RoundedCornerShape(18.dp)
+    )
+    AppThemeMode.DUNE_ARRAKIS -> Shapes(
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(22.dp),
+        large = RoundedCornerShape(26.dp),
+        extraLarge = RoundedCornerShape(32.dp)
+    )
+    AppThemeMode.GOTHAM_NOIR -> Shapes(
+        extraSmall = RoundedCornerShape(2.dp),
+        small = RoundedCornerShape(4.dp),
+        medium = RoundedCornerShape(6.dp),
+        large = RoundedCornerShape(8.dp),
+        extraLarge = RoundedCornerShape(12.dp)
+    )
+    AppThemeMode.BRAT_ACID -> Shapes(
+        extraSmall = RoundedCornerShape(10.dp),
+        small = RoundedCornerShape(16.dp),
+        medium = RoundedCornerShape(24.dp),
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(34.dp)
+    )
+    AppThemeMode.COSMIC_VOID -> Shapes(
+        extraSmall = RoundedCornerShape(8.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(24.dp),
+        extraLarge = RoundedCornerShape(30.dp)
+    )
+    else -> SmartPlayerShapes
+}
+
+private fun taglineForTheme(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.LATVERIA_DOOM -> "Arcane hex reactor • Forged armor sheen • Plasma embers"
+    AppThemeMode.SPIDER_VERSE -> "Swinging spider • Live web shots • Glitch halftones"
+    AppThemeMode.SYNTHWAVE_84 -> "Outrun striped sun • Scrolling neon grid • VHS stars"
+    AppThemeMode.DUNE_ARRAKIS -> "Golden eclipse • Living dunes • Drifting spice dust"
+    AppThemeMode.BLADE_RUNNER -> "Cyber rain • Spinning holo-reticle • Neon fog shafts"
+    AppThemeMode.GOTHAM_NOIR -> "Sweeping signal beacon • Storm rain • Art-deco skyline"
+    AppThemeMode.BRAT_ACID -> "Spinning Y2K stars • Acid aura blobs • Kinetic bounce"
+    AppThemeMode.COSMIC_VOID -> "Accretion black hole • Parallax stars • Shooting comets"
+    else -> mode.description
+}
+
 @Composable
 fun ISmartPlayerTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
     accentPalette: AccentPalette = AccentPalette.ELECTRIC_VIOLET,
     dynamicColor: Boolean = false,
+    effectsLevel: String = "CINEMATIC",
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -717,14 +795,22 @@ fun ISmartPlayerTheme(
         auraPrimary = auraPrimary,
         auraSecondary = auraSecondary,
         isDark = useDark,
-        isConceptTheme = themeMode.isConceptTheme
+        isConceptTheme = themeMode.isConceptTheme,
+        themeEffectsLevel = effectsLevel,
+        cardAlpha = when {
+            themeMode.isConceptTheme && effectsLevel != "OFF" -> 0.78f
+            themeMode == AppThemeMode.LIGHT -> 0.96f
+            else -> 0.94f
+        },
+        borderGlowColor = auraPrimary,
+        sceneTagline = taglineForTheme(themeMode)
     )
 
     CompositionLocalProvider(LocalThemeAtmosphere provides atmosphere) {
         MaterialTheme(
             colorScheme = animatedScheme,
             typography = SmartPlayerTypography,
-            shapes = SmartPlayerShapes,
+            shapes = shapesForTheme(themeMode),
             content = content
         )
     }

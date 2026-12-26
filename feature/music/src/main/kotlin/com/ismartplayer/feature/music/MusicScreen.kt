@@ -434,8 +434,10 @@ fun MusicPlayerScreen(
     var showQueue by remember { mutableStateOf(false) }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
                 },
@@ -460,11 +462,11 @@ fun MusicPlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth(0.84f)
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(MaterialTheme.shapes.extraLarge)
                     .background(
                         Brush.linearGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
                                 MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
                             )
                         )

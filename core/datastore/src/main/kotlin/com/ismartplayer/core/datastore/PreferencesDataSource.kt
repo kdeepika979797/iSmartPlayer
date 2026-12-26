@@ -80,9 +80,10 @@ data class SmartPlayerPreferences(
     val videoGridView: Boolean = true,
 
     // Appearance
-    val themeMode: String = "DARK", // DARK, LIGHT, AMOLED, SYSTEM
+    val themeMode: String = "DARK", // DARK, LIGHT, AMOLED, SYSTEM, or concept themes
     val accentPalette: String = "ELECTRIC_VIOLET",
     val dynamicColorsEnabled: Boolean = false,
+    val themeEffectsLevel: String = "CINEMATIC", // OFF, SUBTLE, CINEMATIC
     val appLanguage: String = "system",
 
     // Privacy
@@ -155,6 +156,7 @@ class PreferencesDataSource @Inject constructor(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_PALETTE = stringPreferencesKey("accent_palette")
         val DYNAMIC_COLORS = booleanPreferencesKey("dynamic_colors")
+        val THEME_EFFECTS_LEVEL = stringPreferencesKey("theme_effects_level")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
 
         val APP_LOCK = booleanPreferencesKey("app_lock")
@@ -217,6 +219,7 @@ class PreferencesDataSource @Inject constructor(
             themeMode = p[Keys.THEME_MODE] ?: "DARK",
             accentPalette = p[Keys.ACCENT_PALETTE] ?: "ELECTRIC_VIOLET",
             dynamicColorsEnabled = p[Keys.DYNAMIC_COLORS] ?: false,
+            themeEffectsLevel = p[Keys.THEME_EFFECTS_LEVEL] ?: "CINEMATIC",
             appLanguage = p[Keys.APP_LANGUAGE] ?: "system",
             appLockEnabled = p[Keys.APP_LOCK] ?: false,
             biometricLockEnabled = p[Keys.BIOMETRIC_LOCK] ?: true,
@@ -279,6 +282,7 @@ class PreferencesDataSource @Inject constructor(
                 themeMode = p[Keys.THEME_MODE] ?: "DARK",
                 accentPalette = p[Keys.ACCENT_PALETTE] ?: "ELECTRIC_VIOLET",
                 dynamicColorsEnabled = p[Keys.DYNAMIC_COLORS] ?: false,
+                themeEffectsLevel = p[Keys.THEME_EFFECTS_LEVEL] ?: "CINEMATIC",
                 appLanguage = p[Keys.APP_LANGUAGE] ?: "system",
                 appLockEnabled = p[Keys.APP_LOCK] ?: false,
                 biometricLockEnabled = p[Keys.BIOMETRIC_LOCK] ?: true,
@@ -337,6 +341,7 @@ class PreferencesDataSource @Inject constructor(
             p[Keys.THEME_MODE] = next.themeMode
             p[Keys.ACCENT_PALETTE] = next.accentPalette
             p[Keys.DYNAMIC_COLORS] = next.dynamicColorsEnabled
+            p[Keys.THEME_EFFECTS_LEVEL] = next.themeEffectsLevel
             p[Keys.APP_LANGUAGE] = next.appLanguage
             p[Keys.APP_LOCK] = next.appLockEnabled
             p[Keys.BIOMETRIC_LOCK] = next.biometricLockEnabled

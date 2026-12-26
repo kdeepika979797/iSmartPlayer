@@ -62,6 +62,8 @@ import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.DecoderCapabilityInspector
 import com.ismartplayer.core.datastore.SmartPlayerPreferences
 import com.ismartplayer.core.designsystem.components.ThemeGalleryPicker
+import com.ismartplayer.core.designsystem.theme.themeCardBorder
+import com.ismartplayer.core.designsystem.theme.themeGlassSurface
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.repository.LibraryStateRepository
 import com.ismartplayer.domain.repository.MediaRepository
@@ -299,6 +301,8 @@ fun SettingsScreen(
                         onSelectModeAndAccent = { mode, pal ->
                             viewModel.update { p -> p.copy(themeMode = mode.name, accentPalette = pal.name, dynamicColorsEnabled = false) }
                         },
+                        selectedEffectsLevel = prefs.themeEffectsLevel,
+                        onSelectEffectsLevel = { lvl -> viewModel.update { p -> p.copy(themeEffectsLevel = lvl) } },
                         onToggleDynamicColors = { enabled -> viewModel.update { p -> p.copy(dynamicColorsEnabled = enabled) } }
                     )
                 }
@@ -525,9 +529,9 @@ private fun SettingsGroupTitle(text: String) {
 @Composable
 private fun SettingsCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+        shape = MaterialTheme.shapes.large,
+        color = themeGlassSurface(selected = false),
+        border = themeCardBorder(selected = false)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
     }

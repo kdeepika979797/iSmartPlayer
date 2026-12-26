@@ -76,9 +76,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import androidx.compose.material3.FilterChip
 import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.designsystem.theme.AccentPalette
 import com.ismartplayer.core.designsystem.theme.AppThemeMode
+import com.ismartplayer.core.designsystem.theme.LocalThemeAtmosphere
+import com.ismartplayer.core.designsystem.theme.ThemeCardLiveScene
+import com.ismartplayer.core.designsystem.theme.themeCardBorder
+import com.ismartplayer.core.designsystem.theme.themeGlassSurface
 
 @Composable
 fun SectionHeader(
@@ -208,20 +213,16 @@ fun VideoGridCard(
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (isSelected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    }
     val resolution = Formatters.formatResolutionLabel(width, height)
+    val cardShape = MaterialTheme.shapes.medium
 
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(cardShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (isSelected) 2.dp else 1.dp, borderColor),
+        shape = cardShape,
+        color = themeGlassSurface(selected = isSelected),
+        border = themeCardBorder(selected = isSelected),
         tonalElevation = 1.dp
     ) {
         Column {
@@ -381,29 +382,18 @@ fun VideoListRow(
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bgColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-    } else {
-        MaterialTheme.colorScheme.surface
-    }
     val resolution = Formatters.formatResolutionLabel(width, height)
+    val rowShape = MaterialTheme.shapes.medium
 
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(rowShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-            }
-        ),
-        color = bgColor
+        shape = rowShape,
+        border = themeCardBorder(selected = isSelected),
+        color = themeGlassSurface(selected = isSelected)
     ) {
         Row(
             modifier = Modifier
@@ -759,15 +749,16 @@ fun MiniPlayerBar(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barShape = MaterialTheme.shapes.large
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(barShape)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        shape = barShape,
+        color = themeGlassSurface(selected = false),
+        border = themeCardBorder(selected = false),
         tonalElevation = 6.dp
     ) {
         Column {
@@ -856,59 +847,101 @@ fun ThemeModePreviewCard(
     modifier: Modifier = Modifier
 ) {
     val cardAccent = if (mode.isConceptTheme && mode.defaultAccent != null) mode.defaultAccent!! else accent
-    val scale by androidx.compose.animation.core.animateFloatAsState(
+    val scale by animateFloatAsState(
         targetValue = if (selected) 1.0f else 0.96f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
         ),
         label = "themeCardScale"
     )
-    val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (selected) 0.40f else if (mode.isConceptTheme) 0.16f else 0.0f,
-        animationSpec = androidx.compose.animation.core.tween(300),
-        label = "themeGlow"
-    )
+    val cardShape = if (mode.isConceptTheme) {
+        when (mode) {
+            AppThemeMode.LATVERIA_DOOM -> androidx.compose.foundation.shape.CutCornerShape(12.dp)
+            AppThemeMode.SPIDER_VERSE -> androidx.compose.foundation.shape.CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp)
+            AppThemeMode.BLADE_RUNNER -> androidx.compose.foundation.shape.CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 3.dp, bottomStart = 3.dp)
+            AppThemeMode.GOTHAM_NOIR -> RoundedCornerShape(6.dp)
+            AppThemeMode.BRAT_ACID -> RoundedCornerShape(22.dp)
+            else -> RoundedCornerShape(16.dp)
+        }
+    } else {
+        RoundedCornerShape(16.dp)
+    }
 
     Surface(
         modifier = modifier
-            .width(if (mode.isConceptTheme) 142.dp else 114.dp)
+            .width(if (mode.isConceptTheme) 156.dp else 114.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(RoundedCornerShape(18.dp))
+            .clip(cardShape)
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = cardShape,
         color = mode.previewBg,
         border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
-            color = if (selected) cardAccent.primary else mode.auraPrimary.copy(alpha = if (mode.isConceptTheme) 0.35f else 0.18f)
+            width = if (selected) 2.2.dp else 1.dp,
+            brush = if (selected || mode.isConceptTheme) {
+                Brush.linearGradient(
+                    listOf(
+                        cardAccent.primary.copy(alpha = if (selected) 1f else 0.55f),
+                        cardAccent.secondary.copy(alpha = if (selected) 0.95f else 0.40f)
+                    )
+                )
+            } else {
+                Brush.linearGradient(
+                    listOf(
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                    )
+                )
+            }
         )
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (mode.isConceptTheme) 64.dp else 50.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                mode.previewSurface,
-                                mode.auraPrimary.copy(alpha = glowAlpha.coerceAtLeast(0.06f)),
-                                mode.previewBg
-                            )
-                        )
-                    )
-                    .padding(8.dp)
+                    .height(if (mode.isConceptTheme) 84.dp else 50.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(mode.previewSurface)
             ) {
+                if (mode.isConceptTheme) {
+                    // Live mini procedural world running directly inside the card!
+                    ThemeCardLiveScene(
+                        mode = mode,
+                        primary = cardAccent.primary,
+                        secondary = cardAccent.secondary,
+                        tertiary = cardAccent.tertiary,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(mode.previewSurface, mode.auraPrimary.copy(alpha = 0.14f), mode.previewBg)
+                                )
+                            )
+                    )
+                }
+
+                // Soft readability scrim at bottom-left
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, mode.previewBg.copy(alpha = 0.78f))))
+                )
+
                 if (mode.vibeTag.isNotBlank() && mode.isConceptTheme) {
                     Surface(
-                        color = cardAccent.primary.copy(alpha = 0.22f),
+                        color = mode.previewBg.copy(alpha = 0.74f),
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(0.5.dp, cardAccent.primary.copy(alpha = 0.55f)),
-                        modifier = Modifier.align(Alignment.TopStart)
+                        border = BorderStroke(0.7.dp, cardAccent.primary.copy(alpha = 0.75f)),
+                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                     ) {
                         Text(
                             text = mode.vibeTag,
@@ -921,7 +954,7 @@ fun ThemeModePreviewCard(
                     }
                 }
                 Row(
-                    modifier = Modifier.align(Alignment.BottomStart),
+                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -939,20 +972,20 @@ fun ThemeModePreviewCard(
                             modifier = Modifier.size(13.dp)
                         )
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Box(
                             modifier = Modifier
                                 .width(42.dp)
-                                .height(5.dp)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(mode.previewText.copy(alpha = 0.80f))
+                                .background(mode.previewText.copy(alpha = 0.85f))
                         )
                         Box(
                             modifier = Modifier
                                 .width(28.dp)
-                                .height(4.dp)
+                                .height(3.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(cardAccent.primary.copy(alpha = 0.55f))
+                                .background(cardAccent.primary.copy(alpha = 0.80f))
                         )
                     }
                 }
@@ -960,7 +993,8 @@ fun ThemeModePreviewCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(18.dp)
+                            .padding(6.dp)
+                            .size(20.dp)
                             .clip(CircleShape)
                             .background(cardAccent.primary),
                         contentAlignment = Alignment.Center
@@ -969,7 +1003,7 @@ fun ThemeModePreviewCard(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected theme",
                             tint = cardAccent.onPrimary,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                     }
                 }
@@ -986,7 +1020,7 @@ fun ThemeModePreviewCard(
                 Text(
                     text = mode.description,
                     style = MaterialTheme.typography.labelSmall,
-                    color = mode.previewText.copy(alpha = 0.68f),
+                    color = mode.previewText.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1002,11 +1036,11 @@ fun AccentColorSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scale by androidx.compose.animation.core.animateFloatAsState(
+    val scale by animateFloatAsState(
         targetValue = if (selected) 1.08f else 1.0f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
         ),
         label = "swatchScale"
     )
@@ -1066,6 +1100,8 @@ fun ThemeGalleryPicker(
     onSelectAccent: (AccentPalette) -> Unit,
     onToggleDynamicColors: (Boolean) -> Unit,
     onSelectModeAndAccent: ((AppThemeMode, AccentPalette) -> Unit)? = null,
+    selectedEffectsLevel: String = "CINEMATIC",
+    onSelectEffectsLevel: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val activeAccent = runCatching { AccentPalette.valueOf(selectedAccentName) }
@@ -1075,13 +1111,13 @@ fun ThemeGalleryPicker(
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Cinema & Gen-Z Concept Themes",
+            text = "Living Concept Themes (Animated)",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary
         )
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 2.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(vertical = 4.dp)
         ) {
             items(conceptModes) { mode ->
                 ThemeModePreviewCard(
@@ -1098,6 +1134,27 @@ fun ThemeGalleryPicker(
                         }
                     }
                 )
+            }
+        }
+        if (onSelectEffectsLevel != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Live FX",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+                listOf("CINEMATIC" to "Full Aura", "SUBTLE" to "Subtle", "OFF" to "Off").forEach { (key, label) ->
+                    FilterChip(
+                        selected = selectedEffectsLevel == key,
+                        onClick = { onSelectEffectsLevel(key) },
+                        label = { Text(label, maxLines = 1) }
+                    )
+                }
             }
         }
         Text(

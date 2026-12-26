@@ -85,6 +85,9 @@ import com.ismartplayer.core.designsystem.components.SectionHeader
 import com.ismartplayer.core.designsystem.components.ThemeGalleryPicker
 import com.ismartplayer.core.designsystem.components.VideoGridCard
 import com.ismartplayer.core.designsystem.components.VideoListRow
+import com.ismartplayer.core.designsystem.theme.LiveThemeHeroBanner
+import com.ismartplayer.core.designsystem.theme.themeCardBorder
+import com.ismartplayer.core.designsystem.theme.themeGlassSurface
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.MediaType
 import com.ismartplayer.domain.model.PlayableItem
@@ -226,6 +229,11 @@ fun HomeScreen(
                         isGridView = state.isGridView,
                         onToggleViewMode = viewModel::toggleViewMode
                     )
+                }
+
+                // Live animated theme vibe card
+                item {
+                    LiveThemeHeroBanner(onOpenThemes = { showThemeSheet = true })
                 }
 
                 // Quick action hubs
@@ -784,6 +792,8 @@ fun HomeScreen(
                     onSelectMode = { mode -> viewModel.setThemeMode(mode.name) },
                     onSelectAccent = { pal -> viewModel.setAccentPalette(pal.name) },
                     onSelectModeAndAccent = { mode, pal -> viewModel.setThemeModeAndAccent(mode.name, pal.name) },
+                    selectedEffectsLevel = state.themeEffectsLevel,
+                    onSelectEffectsLevel = viewModel::setThemeEffectsLevel,
                     onToggleDynamicColors = viewModel::setDynamicColors
                 )
                 Spacer(Modifier.height(16.dp))
@@ -794,11 +804,12 @@ fun HomeScreen(
 
 @Composable
 private fun QuickHubChip(label: String, icon: ImageVector, onClick: () -> Unit) {
+    val chipShape = MaterialTheme.shapes.small
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-        modifier = Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick)
+        shape = chipShape,
+        color = themeGlassSurface(selected = false),
+        border = themeCardBorder(selected = false),
+        modifier = Modifier.clip(chipShape).clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
