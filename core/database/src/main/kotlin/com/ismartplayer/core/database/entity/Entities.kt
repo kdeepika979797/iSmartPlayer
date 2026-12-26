@@ -267,3 +267,26 @@ data class SubtitleDownloadEntity(
     val source: String = "OpenSubtitles",
     val downloadedAt: Long = System.currentTimeMillis()
 )
+
+@Entity(
+    tableName = "media_downloads",
+    indices = [Index(value = ["sourceUrl"]), Index(value = ["createdAt"])]
+)
+data class MediaDownloadEntity(
+    @PrimaryKey val id: String,
+    val sourceUrl: String,
+    val title: String,
+    val fileName: String,
+    val localUri: String? = null,
+    val localFilePath: String? = null,
+    val mimeType: String = "video/mp4",
+    val mediaType: String = "VIDEO", // VIDEO, AUDIO
+    val status: String = "QUEUED", // QUEUED, DOWNLOADING, COMPLETED, FAILED, CANCELLED
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val completedSegments: Int = 0,
+    val totalSegments: Int = 0,
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)

@@ -1,6 +1,7 @@
 package com.ismartplayer.data.di
 
 import com.ismartplayer.data.repository.LibraryStateRepositoryImpl
+import com.ismartplayer.data.repository.MediaDownloadRepositoryImpl
 import com.ismartplayer.data.repository.MediaRepositoryImpl
 import com.ismartplayer.data.repository.MusicRepositoryImpl
 import com.ismartplayer.data.repository.NetworkRepositoryImpl
@@ -9,6 +10,7 @@ import com.ismartplayer.data.repository.PlaylistRepositoryImpl
 import com.ismartplayer.data.repository.PrivateFolderRepositoryImpl
 import com.ismartplayer.data.repository.SettingsRepositoryImpl
 import com.ismartplayer.domain.repository.LibraryStateRepository
+import com.ismartplayer.domain.repository.MediaDownloadRepository
 import com.ismartplayer.domain.repository.MediaRepository
 import com.ismartplayer.domain.repository.MusicRepository
 import com.ismartplayer.domain.repository.NetworkRepository
@@ -35,6 +37,7 @@ abstract class DataBindModule {
     @Binds @Singleton abstract fun bindNetworkRepository(impl: NetworkRepositoryImpl): NetworkRepository
     @Binds @Singleton abstract fun bindPrivateFolderRepository(impl: PrivateFolderRepositoryImpl): PrivateFolderRepository
     @Binds @Singleton abstract fun bindSubtitleDownloadRepository(impl: OpenSubtitlesRepository): SubtitleDownloadRepository
+    @Binds @Singleton abstract fun bindMediaDownloadRepository(impl: MediaDownloadRepositoryImpl): MediaDownloadRepository
     @Binds @Singleton abstract fun bindSettingsRepository(impl: SettingsRepositoryImpl): SettingsRepository
 }
 

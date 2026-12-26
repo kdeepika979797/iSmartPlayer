@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.FileUpload
@@ -77,9 +78,10 @@ import com.ismartplayer.domain.model.MediaType
 import com.ismartplayer.domain.model.NetworkServer
 import com.ismartplayer.domain.model.NetworkStream
 import com.ismartplayer.domain.model.PlayableItem
+import com.ismartplayer.domain.repository.MediaDownloadRepository
 import com.ismartplayer.domain.repository.NetworkRepository
 import com.ismartplayer.domain.repository.PlaylistRepository
-import com.ismartplayer.playback.datasource.StreamCredentialRegistry
+import com.ismartplayer.core.common.media.StreamCredentialRegistry
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -92,7 +94,8 @@ import javax.inject.Inject
 @HiltViewModel
 class NetworkViewModel @Inject constructor(
     private val networkRepository: NetworkRepository,
-    private val playlistRepository: PlaylistRepository
+    private val playlistRepository: PlaylistRepository,
+    private val mediaDownloadRepository: MediaDownloadRepository
 ) : ViewModel() {
 
     val streams: StateFlow<List<NetworkStream>> = networkRepository.observeStreams()
@@ -243,6 +246,45 @@ class NetworkViewModel @Inject constructor(
         )
     }
 
+    fun downloadStream(stream: NetworkStream) {
+        networkRepository.resolveCredential(stream.credentialKey)?.let { (u, p) ->
+            StreamCredentialRegistry.register(stream.url, u, p)
+        }
+        val item = PlayableItem(
+            id = "stream_${stream.id}",
+            uri = stream.url,
+            title = stream.title,
+            subtitle = stream.protocol,
+            mediaType = if (MediaFormats.isAudioFile(stream.url)) MediaType.AUDIO else MediaType.STREAM
+        )
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.enqueueDownload(item)) {
+                is AppResult.Success -> message.value = "Download started: ${stream.title}"
+                is AppResult.Error -> message.value = res.message
+            }
+        }
+    }
+
+    fun downloadRemoteFile(server: NetworkServer, item: BrowsedFileItem) {
+        networkRepository.resolveCredential(server.credentialKey)?.let { (u, p) ->
+            StreamCredentialRegistry.register(item.uri, u, p)
+        }
+        val playable = PlayableItem(
+            id = "remote_${item.uri.hashCode()}",
+            uri = item.uri,
+            title = item.name,
+            subtitle = "${server.protocol} • ${server.name}",
+            mediaType = if (MediaFormats.isAudioFile(item.name)) MediaType.AUDIO else MediaType.VIDEO,
+            mimeType = item.mimeType
+        )
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.enqueueDownload(playable)) {
+                is AppResult.Success -> message.value = "Download started: ${item.name}"
+                is AppResult.Error -> message.value = res.message
+            }
+        }
+    }
+
     fun closeServerBrowser() {
         val stack = subPathStack.value
         val server = activeServer.value
@@ -344,6 +386,11 @@ fun NetworkScreen(
                                         Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(if (item.isDirectory) "Folder" else Formatters.formatFileSize(item.sizeBytes), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
+                                    if (!item.isDirectory) {
+                                        IconButton(onClick = { viewModel.downloadRemoteFile(server, item) }) {
+                                            Icon(Icons.Rounded.Download, "Download file", tint = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -423,7 +470,13 @@ fun NetworkScreen(
                         if (favorites.isNotEmpty()) {
                             item { Text("Favorite Streams", style = MaterialTheme.typography.titleMedium) }
                             items(favorites, key = { "fav_${it.id}" }) { s ->
-                                StreamRow(s, { viewModel.prepareSavedStream(s, onPlayStream) }, { viewModel.toggleFavorite(s) }, { viewModel.deleteStream(s.id) })
+                                StreamRow(
+                                    stream = s,
+                                    onPlay = { viewModel.prepareSavedStream(s, onPlayStream) },
+                                    onDownload = { viewModel.downloadStream(s) },
+                                    onFav = { viewModel.toggleFavorite(s) },
+                                    onDelete = { viewModel.deleteStream(s.id) }
+                                )
                             }
                         }
                     }
@@ -433,7 +486,13 @@ fun NetworkScreen(
                     } else {
                         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(streams, key = { it.id }) { s ->
-                                StreamRow(s, { viewModel.prepareSavedStream(s, onPlayStream) }, { viewModel.toggleFavorite(s) }, { viewModel.deleteStream(s.id) })
+                                StreamRow(
+                                    stream = s,
+                                    onPlay = { viewModel.prepareSavedStream(s, onPlayStream) },
+                                    onDownload = { viewModel.downloadStream(s) },
+                                    onFav = { viewModel.toggleFavorite(s) },
+                                    onDelete = { viewModel.deleteStream(s.id) }
+                                )
                             }
                         }
                     }
@@ -528,6 +587,7 @@ fun NetworkScreen(
 private fun StreamRow(
     stream: NetworkStream,
     onPlay: () -> Unit,
+    onDownload: () -> Unit,
     onFav: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -542,6 +602,9 @@ private fun StreamRow(
             Column(Modifier.weight(1f)) {
                 Text(stream.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${stream.protocol} • ${stream.url}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onDownload) {
+                Icon(Icons.Rounded.Download, "Download stream", tint = MaterialTheme.colorScheme.primary)
             }
             IconButton(onFav) {
                 Icon(

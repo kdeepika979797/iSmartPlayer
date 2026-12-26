@@ -296,3 +296,64 @@ interface PrivateAndSubtitleDao {
     @Query("DELETE FROM subtitle_downloads WHERE id = :id")
     suspend fun deleteSubtitleDownload(id: Long)
 }
+
+@Dao
+interface MediaDownloadDao {
+    @Query("SELECT * FROM media_downloads ORDER BY createdAt DESC")
+    fun observeDownloads(): Flow<List<com.ismartplayer.core.database.entity.MediaDownloadEntity>>
+
+    @Query("SELECT * FROM media_downloads WHERE sourceUrl = :sourceUrl ORDER BY createdAt DESC LIMIT 1")
+    suspend fun getLatestBySourceUrl(sourceUrl: String): com.ismartplayer.core.database.entity.MediaDownloadEntity?
+
+    @Query("SELECT * FROM media_downloads WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): com.ismartplayer.core.database.entity.MediaDownloadEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(entity: com.ismartplayer.core.database.entity.MediaDownloadEntity)
+
+    @Query(
+        """
+        UPDATE media_downloads
+        SET status = :status,
+            downloadedBytes = :downloadedBytes,
+            totalBytes = :totalBytes,
+            completedSegments = :completedSegments,
+            totalSegments = :totalSegments,
+            localUri = COALESCE(:localUri, localUri),
+            localFilePath = COALESCE(:localFilePath, localFilePath),
+            fileName = COALESCE(:fileName, fileName),
+            mimeType = COALESCE(:mimeType, mimeType),
+            errorMessage = :errorMessage,
+            updatedAt = :updatedAt
+        WHERE id = :id
+        """
+    )
+    suspend fun updateProgress(
+        id: String,
+        status: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        completedSegments: Int = 0,
+        totalSegments: Int = 0,
+        localUri: String? = null,
+        localFilePath: String? = null,
+        fileName: String? = null,
+        mimeType: String? = null,
+        errorMessage: String? = null,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        UPDATE media_downloads
+        SET status = 'FAILED',
+            errorMessage = 'Download interrupted. Tap Retry to download again.',
+            updatedAt = :updatedAt
+        WHERE status IN ('QUEUED', 'DOWNLOADING')
+        """
+    )
+    suspend fun markInterruptedDownloadsFailed(updatedAt: Long = System.currentTimeMillis())
+
+    @Query("DELETE FROM media_downloads WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

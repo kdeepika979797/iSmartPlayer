@@ -96,6 +96,55 @@ object MediaFormats {
         else -> "audio/*"
     }
 
+    fun isRemoteStreamUri(uri: String?): Boolean {
+        if (uri.isNullOrBlank()) return false
+        val scheme = uri.substringBefore("://", "").lowercase(Locale.ROOT)
+        return scheme in SUPPORTED_NETWORK_SCHEMES
+    }
+
+    fun isHlsStreamUri(uri: String, mimeType: String? = null): Boolean {
+        val ext = Formatters.extensionOf(uri)
+        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+        return ext == "m3u8" || mime.contains("mpegurl") || mime.contains("vnd.apple.mpegurl")
+    }
+
+    fun isDashStreamUri(uri: String, mimeType: String? = null): Boolean {
+        val ext = Formatters.extensionOf(uri)
+        val mime = mimeType?.lowercase(Locale.ROOT).orEmpty()
+        return ext == "mpd" || mime.contains("dash+xml")
+    }
+
+    fun isRtspStreamUri(uri: String): Boolean {
+        val scheme = uri.substringBefore("://", "").lowercase(Locale.ROOT)
+        return scheme == "rtsp" || scheme == "rtsps"
+    }
+
+    fun extensionForMimeType(mimeType: String?): String = when (mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)) {
+        "video/mp4" -> "mp4"
+        "video/x-matroska" -> "mkv"
+        "video/webm" -> "webm"
+        "video/x-msvideo" -> "avi"
+        "video/quicktime" -> "mov"
+        "video/x-flv" -> "flv"
+        "video/mp2t" -> "ts"
+        "video/3gpp" -> "3gp"
+        "video/mpeg" -> "mpeg"
+        "video/x-ms-wmv" -> "wmv"
+        "video/ogg" -> "ogv"
+        "application/x-mpegurl", "application/vnd.apple.mpegurl" -> "ts"
+        "audio/mpeg" -> "mp3"
+        "audio/aac" -> "aac"
+        "audio/flac" -> "flac"
+        "audio/wav", "audio/x-wav" -> "wav"
+        "audio/ogg" -> "ogg"
+        "audio/opus" -> "opus"
+        "audio/mp4", "audio/x-m4a" -> "m4a"
+        "audio/ac3" -> "ac3"
+        "audio/eac3" -> "eac3"
+        "audio/vnd.dts" -> "dts"
+        else -> ""
+    }
+
     fun validateStreamUrl(rawUrl: String): UrlValidationResult {
         val trimmed = rawUrl.trim()
         if (trimmed.isEmpty()) {

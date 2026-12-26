@@ -231,3 +231,24 @@ fun SubtitleDownloadEntity.toDomain(): SubtitleDownloadItem = SubtitleDownloadIt
     source = source,
     downloadedAt = downloadedAt
 )
+
+fun com.ismartplayer.core.database.entity.MediaDownloadEntity.toDomain(): com.ismartplayer.domain.model.MediaDownloadItem =
+    com.ismartplayer.domain.model.MediaDownloadItem(
+        id = id,
+        sourceUrl = sourceUrl,
+        title = title,
+        fileName = fileName,
+        localUri = localUri,
+        localFilePath = localFilePath,
+        mimeType = mimeType,
+        mediaType = if (mediaType == MediaType.AUDIO.name) MediaType.AUDIO else MediaType.VIDEO,
+        status = runCatching { com.ismartplayer.domain.model.DownloadStatus.valueOf(status) }
+            .getOrDefault(com.ismartplayer.domain.model.DownloadStatus.FAILED),
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        completedSegments = completedSegments,
+        totalSegments = totalSegments,
+        errorMessage = errorMessage,
+        createdAt = createdAt,
+        updatedAt = updatedAt
+    )

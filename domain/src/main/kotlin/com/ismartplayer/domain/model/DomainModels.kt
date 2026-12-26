@@ -285,6 +285,44 @@ data class SubtitleDownloadItem(
     val downloadedAt: Long
 )
 
+enum class DownloadStatus {
+    QUEUED,
+    DOWNLOADING,
+    COMPLETED,
+    FAILED,
+    CANCELLED
+}
+
+data class MediaDownloadItem(
+    val id: String,
+    val sourceUrl: String,
+    val title: String,
+    val fileName: String,
+    val localUri: String? = null,
+    val localFilePath: String? = null,
+    val mimeType: String = "video/mp4",
+    val mediaType: MediaType = MediaType.VIDEO,
+    val status: DownloadStatus = DownloadStatus.QUEUED,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = -1L,
+    val completedSegments: Int = 0,
+    val totalSegments: Int = 0,
+    val errorMessage: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+) {
+    val progressFraction: Float?
+        get() = when {
+            status == DownloadStatus.COMPLETED -> 1f
+            totalSegments > 0 -> (completedSegments.toFloat() / totalSegments.toFloat()).coerceIn(0f, 1f)
+            totalBytes > 0L -> (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            else -> null
+        }
+
+    val progressPercent: Int?
+        get() = progressFraction?.let { (it * 100f).toInt().coerceIn(0, 100) }
+}
+
 data class PlayableItem(
     val id: String,
     val uri: String,

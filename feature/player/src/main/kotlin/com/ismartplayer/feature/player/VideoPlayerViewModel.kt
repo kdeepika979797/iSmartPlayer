@@ -6,8 +6,11 @@ import androidx.media3.common.util.UnstableApi
 import com.ismartplayer.core.common.result.AppResult
 import com.ismartplayer.core.datastore.SmartPlayerPreferences
 import com.ismartplayer.domain.model.Bookmark
+import com.ismartplayer.domain.model.DownloadStatus
+import com.ismartplayer.domain.model.MediaDownloadItem
 import com.ismartplayer.domain.model.SubtitleSearchResult
 import com.ismartplayer.domain.repository.LibraryStateRepository
+import com.ismartplayer.domain.repository.MediaDownloadRepository
 import com.ismartplayer.domain.repository.SettingsRepository
 import com.ismartplayer.domain.repository.SubtitleDownloadRepository
 import com.ismartplayer.playback.controller.PlaybackEngineHolder
@@ -17,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -40,7 +44,8 @@ class VideoPlayerViewModel @Inject constructor(
     val engineHolder: PlaybackEngineHolder,
     private val settingsRepository: SettingsRepository,
     private val libraryStateRepository: LibraryStateRepository,
-    private val subtitleDownloadRepository: SubtitleDownloadRepository
+    private val subtitleDownloadRepository: SubtitleDownloadRepository,
+    private val mediaDownloadRepository: MediaDownloadRepository
 ) : ViewModel() {
 
     val preferences: StateFlow<SmartPlayerPreferences> = settingsRepository.preferences
@@ -52,6 +57,16 @@ class VideoPlayerViewModel @Inject constructor(
             if (uri.isBlank()) flowOf(emptyList()) else libraryStateRepository.observeBookmarks(uri)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val currentDownload: StateFlow<MediaDownloadItem?> = combine(
+        engineHolder.uiState.map { it.currentItem?.uri.orEmpty() },
+        mediaDownloadRepository.observeDownloads()
+    ) { uri, downloads ->
+        if (uri.isBlank()) null else downloads.firstOrNull { it.sourceUrl == uri }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val _downloadFeedback = MutableStateFlow<String?>(null)
+    val downloadFeedback: StateFlow<String?> = _downloadFeedback.asStateFlow()
 
     private val _subtitleSearch = MutableStateFlow(
         SubtitleSearchUiState(hasApiKey = subtitleDownloadRepository.hasApiKey())
@@ -73,6 +88,41 @@ class VideoPlayerViewModel @Inject constructor(
 
     fun deleteBookmark(id: Long) {
         viewModelScope.launch { libraryStateRepository.deleteBookmark(id) }
+    }
+
+    fun clearDownloadFeedback() {
+        _downloadFeedback.value = null
+    }
+
+    fun startCurrentStreamDownload() {
+        val current = engineHolder.uiState.value.currentItem ?: return
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.enqueueDownload(current)) {
+                is AppResult.Success -> _downloadFeedback.value = when (res.data.status) {
+                    DownloadStatus.DOWNLOADING -> "Already downloading… Check notification or Downloads."
+                    else -> "Download started: ${current.title}"
+                }
+                is AppResult.Error -> _downloadFeedback.value = res.message
+            }
+        }
+    }
+
+    fun cancelCurrentStreamDownload() {
+        val dl = currentDownload.value ?: return
+        viewModelScope.launch {
+            mediaDownloadRepository.cancelDownload(dl.id)
+            _downloadFeedback.value = "Download cancelled"
+        }
+    }
+
+    fun retryCurrentStreamDownload() {
+        val dl = currentDownload.value ?: return
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.retryDownload(dl.id)) {
+                is AppResult.Success -> _downloadFeedback.value = "Retrying download…"
+                is AppResult.Error -> _downloadFeedback.value = res.message
+            }
+        }
     }
 
     fun refreshApiKeyStatus() {

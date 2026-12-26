@@ -150,3 +150,11 @@ interface SettingsRepository {
     suspend fun update(transform: (SmartPlayerPreferences) -> SmartPlayerPreferences)
     suspend fun resetAll()
 }
+
+interface MediaDownloadRepository {
+    fun observeDownloads(): Flow<List<com.ismartplayer.domain.model.MediaDownloadItem>>
+    suspend fun enqueueDownload(item: PlayableItem): AppResult<com.ismartplayer.domain.model.MediaDownloadItem>
+    suspend fun retryDownload(id: String): AppResult<Unit>
+    suspend fun cancelDownload(id: String)
+    suspend fun removeDownload(id: String, deleteFile: Boolean)
+}

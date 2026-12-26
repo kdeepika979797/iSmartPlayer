@@ -3,6 +3,7 @@ package com.ismartplayer.feature.library
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
@@ -36,8 +38,10 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,6 +50,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,6 +60,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -81,8 +88,10 @@ import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.DecoderCapabilityInspector
 import com.ismartplayer.core.common.result.AppResult
 import com.ismartplayer.core.designsystem.components.EmptyStateView
+import com.ismartplayer.domain.model.DownloadStatus
 import com.ismartplayer.domain.model.EqualizerPresets
 import com.ismartplayer.domain.model.FavoriteItem
+import com.ismartplayer.domain.model.MediaDownloadItem
 import com.ismartplayer.domain.model.MediaType
 import com.ismartplayer.domain.model.PlayableItem
 import com.ismartplayer.domain.model.PlaybackHistoryItem
@@ -92,6 +101,7 @@ import com.ismartplayer.domain.model.PlaylistItem
 import com.ismartplayer.domain.model.SubtitleDownloadItem
 import com.ismartplayer.domain.model.VideoItem
 import com.ismartplayer.domain.repository.LibraryStateRepository
+import com.ismartplayer.domain.repository.MediaDownloadRepository
 import com.ismartplayer.domain.repository.MediaRepository
 import com.ismartplayer.domain.repository.PlaylistRepository
 import com.ismartplayer.domain.repository.SettingsRepository
@@ -117,6 +127,7 @@ class LibraryViewModel @Inject constructor(
     private val libraryStateRepository: LibraryStateRepository,
     private val mediaRepository: MediaRepository,
     private val subtitleDownloadRepository: SubtitleDownloadRepository,
+    private val mediaDownloadRepository: MediaDownloadRepository,
     private val settingsRepository: SettingsRepository,
     val audioEffectsManager: AudioEffectsManager,
     val engineHolder: PlaybackEngineHolder
@@ -140,6 +151,9 @@ class LibraryViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val downloadedSubtitles: StateFlow<List<SubtitleDownloadItem>> = subtitleDownloadRepository.observeDownloadedSubtitles()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val mediaDownloads: StateFlow<List<MediaDownloadItem>> = mediaDownloadRepository.observeDownloads()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val message = MutableStateFlow<String?>(null)
@@ -244,6 +258,29 @@ class LibraryViewModel @Inject constructor(
 
     fun deleteSubtitleDownload(id: Long) {
         viewModelScope.launch { subtitleDownloadRepository.deleteSubtitleDownload(id) }
+    }
+
+    fun cancelMediaDownload(id: String) {
+        viewModelScope.launch {
+            mediaDownloadRepository.cancelDownload(id)
+            message.value = "Download cancelled"
+        }
+    }
+
+    fun retryMediaDownload(id: String) {
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.retryDownload(id)) {
+                is AppResult.Success -> message.value = "Retrying download…"
+                is AppResult.Error -> message.value = res.message
+            }
+        }
+    }
+
+    fun removeMediaDownload(id: String, deleteFile: Boolean) {
+        viewModelScope.launch {
+            mediaDownloadRepository.removeDownload(id, deleteFile)
+            message.value = if (deleteFile) "Download and file deleted" else "Removed from Downloads list"
+        }
     }
 
     suspend fun loadVideoDetails(uri: String): VideoItem? = mediaRepository.getVideoByUri(uri)
@@ -593,41 +630,194 @@ fun ContinueWatchingScreen(
 @Composable
 fun DownloadsScreen(
     onBack: () -> Unit,
+    onPlayMedia: (PlayableItem, List<PlayableItem>) -> Unit = { _, _ -> },
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
+    val mediaDownloads by viewModel.mediaDownloads.collectAsStateWithLifecycle()
     val subs by viewModel.downloadedSubtitles.collectAsStateWithLifecycle()
+    val msg by viewModel.message.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var pendingDelete by remember { mutableStateOf<MediaDownloadItem?>(null) }
+
+    LaunchedEffect(msg) {
+        msg?.let { snackbar.showSnackbar(it); viewModel.clearMessage() }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } },
-                title = { Text("Downloads (${subs.size})") }
+                title = { Text("Downloads (${mediaDownloads.size + subs.size})") }
             )
         }
     ) { padding ->
-        if (subs.isEmpty()) {
-            EmptyStateView(
-                icon = Icons.Rounded.Download,
-                title = "No downloaded subtitles yet",
-                subtitle = "Download subtitles from the Video Player → Subtitles → Download menu.",
-                modifier = Modifier.padding(padding)
-            )
-        } else {
-            LazyColumn(Modifier.padding(padding), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(subs, key = { it.id }) { s ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Subtitles, null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(s.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${s.videoTitle} • ${s.language.uppercase()} • ${s.source}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            TabRow(selectedTabIndex = selectedTab) {
+                Tab(selectedTab == 0, { selectedTab = 0 }, text = { Text("Videos & Audio (${mediaDownloads.size})") })
+                Tab(selectedTab == 1, { selectedTab = 1 }, text = { Text("Subtitles (${subs.size})") })
+            }
+
+            if (selectedTab == 0) {
+                if (mediaDownloads.isEmpty()) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.Download,
+                        title = "No downloaded videos yet",
+                        subtitle = "While streaming a video, tap Download in the player controls or Network Streams screen to save it for offline playback."
+                    )
+                } else {
+                    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(mediaDownloads, key = { it.id }) { dl ->
+                            val isActive = dl.status == DownloadStatus.QUEUED || dl.status == DownloadStatus.DOWNLOADING
+                            val isCompleted = dl.status == DownloadStatus.COMPLETED && !dl.localUri.isNullOrBlank()
+                            val playable = if (isCompleted) {
+                                PlayableItem(
+                                    id = "dl_${dl.id}",
+                                    uri = dl.localUri!!,
+                                    title = dl.title,
+                                    subtitle = "Offline Download",
+                                    mediaType = dl.mediaType,
+                                    mimeType = dl.mimeType
+                                )
+                            } else null
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (playable != null) Modifier.clickable { onPlayMedia(playable, listOf(playable)) } else Modifier)
+                            ) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.VideoFile,
+                                            contentDescription = null,
+                                            tint = when (dl.status) {
+                                                DownloadStatus.COMPLETED -> Color(0xFF22C55E)
+                                                DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
+                                                else -> MaterialTheme.colorScheme.primary
+                                            },
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(dl.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val meta = when (dl.status) {
+                                                DownloadStatus.QUEUED -> "Queued…"
+                                                DownloadStatus.DOWNLOADING -> when {
+                                                    dl.totalSegments > 0 -> "Segment ${dl.completedSegments}/${dl.totalSegments} • ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                                                    dl.totalBytes > 0L -> "${Formatters.formatFileSize(dl.downloadedBytes)} / ${Formatters.formatFileSize(dl.totalBytes)} (${dl.progressPercent ?: 0}%)"
+                                                    else -> "Downloading • ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                                                }
+                                                DownloadStatus.COMPLETED -> "Saved offline • ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                                                DownloadStatus.CANCELLED -> "Cancelled"
+                                                DownloadStatus.FAILED -> dl.errorMessage ?: "Download failed"
+                                            }
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (dl.status == DownloadStatus.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        when {
+                                            isActive -> IconButton(onClick = { viewModel.cancelMediaDownload(dl.id) }) {
+                                                Icon(Icons.Rounded.Cancel, "Cancel download", tint = MaterialTheme.colorScheme.error)
+                                            }
+                                            isCompleted -> IconButton(onClick = { playable?.let { onPlayMedia(it, listOf(it)) } }) {
+                                                Icon(Icons.Rounded.PlayArrow, "Play offline", tint = MaterialTheme.colorScheme.primary)
+                                            }
+                                            dl.status == DownloadStatus.FAILED || dl.status == DownloadStatus.CANCELLED -> {
+                                                IconButton(onClick = { viewModel.retryMediaDownload(dl.id) }) {
+                                                    Icon(Icons.Rounded.Refresh, "Retry download", tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                            }
+                                        }
+                                        IconButton(onClick = { pendingDelete = dl }) {
+                                            Icon(Icons.Rounded.Delete, "Delete download")
+                                        }
+                                    }
+                                    if (isActive) {
+                                        val frac = dl.progressFraction
+                                        if (frac != null) {
+                                            LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                                        } else {
+                                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                        }
+                                    }
+                                }
                             }
-                            IconButton({ viewModel.deleteSubtitleDownload(s.id) }) { Icon(Icons.Rounded.Delete, "Delete") }
+                        }
+                    }
+                }
+            } else {
+                if (subs.isEmpty()) {
+                    EmptyStateView(
+                        icon = Icons.Rounded.Subtitles,
+                        title = "No downloaded subtitles yet",
+                        subtitle = "Download subtitles from the Video Player → Subtitles → Download menu."
+                    )
+                } else {
+                    LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(subs, key = { it.id }) { s ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                            ) {
+                                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.Subtitles, null, tint = MaterialTheme.colorScheme.primary)
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(s.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${s.videoTitle} • ${s.language.uppercase()} • ${s.source}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    IconButton({ viewModel.deleteSubtitleDownload(s.id) }) { Icon(Icons.Rounded.Delete, "Delete") }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingDelete?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Remove download?") },
+            text = {
+                Text(
+                    if (item.status == DownloadStatus.COMPLETED) {
+                        "Remove \"${item.title}\" from the list only, or also delete the saved file from your device?"
+                    } else {
+                        "Remove \"${item.title}\" from Downloads?"
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.removeMediaDownload(item.id, deleteFile = item.status == DownloadStatus.COMPLETED)
+                    pendingDelete = null
+                }) {
+                    Text(if (item.status == DownloadStatus.COMPLETED) "Delete File" else "Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                if (item.status == DownloadStatus.COMPLETED) {
+                    TextButton(onClick = {
+                        viewModel.removeMediaDownload(item.id, deleteFile = false)
+                        pendingDelete = null
+                    }) { Text("List Only") }
+                } else {
+                    TextButton(onClick = { pendingDelete = null }) { Text("Cancel") }
+                }
+            }
+        )
     }
 }
 

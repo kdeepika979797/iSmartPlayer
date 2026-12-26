@@ -9,6 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.ismartplayer.core.database.dao.AudioDao
 import com.ismartplayer.core.database.dao.FolderDao
 import com.ismartplayer.core.database.dao.HistoryAndFavoritesDao
+import com.ismartplayer.core.database.dao.MediaDownloadDao
 import com.ismartplayer.core.database.dao.PlaylistDao
 import com.ismartplayer.core.database.dao.PrivateAndSubtitleDao
 import com.ismartplayer.core.database.dao.ProgressAndBookmarkDao
@@ -19,6 +20,7 @@ import com.ismartplayer.core.database.entity.BookmarkEntity
 import com.ismartplayer.core.database.entity.ExcludedFolderEntity
 import com.ismartplayer.core.database.entity.FavoriteEntity
 import com.ismartplayer.core.database.entity.FolderEntity
+import com.ismartplayer.core.database.entity.MediaDownloadEntity
 import com.ismartplayer.core.database.entity.NetworkServerEntity
 import com.ismartplayer.core.database.entity.PlaybackHistoryEntity
 import com.ismartplayer.core.database.entity.PlaybackProgressEntity
@@ -50,9 +52,10 @@ import javax.inject.Singleton
         ExcludedFolderEntity::class,
         PrivateMediaEntity::class,
         NetworkServerEntity::class,
-        SubtitleDownloadEntity::class
+        SubtitleDownloadEntity::class,
+        MediaDownloadEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class ISmartPlayerDatabase : RoomDatabase() {
@@ -64,15 +67,46 @@ abstract class ISmartPlayerDatabase : RoomDatabase() {
     abstract fun progressAndBookmarkDao(): ProgressAndBookmarkDao
     abstract fun streamDao(): StreamDao
     abstract fun privateAndSubtitleDao(): PrivateAndSubtitleDao
+    abstract fun mediaDownloadDao(): MediaDownloadDao
 
     companion object {
         const val DATABASE_NAME = "ismartplayer.db"
+
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `media_downloads` (
+                        `id` TEXT NOT NULL,
+                        `sourceUrl` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `fileName` TEXT NOT NULL,
+                        `localUri` TEXT,
+                        `localFilePath` TEXT,
+                        `mimeType` TEXT NOT NULL,
+                        `mediaType` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `downloadedBytes` INTEGER NOT NULL,
+                        `totalBytes` INTEGER NOT NULL,
+                        `completedSegments` INTEGER NOT NULL,
+                        `totalSegments` INTEGER NOT NULL,
+                        `errorMessage` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_media_downloads_sourceUrl` ON `media_downloads` (`sourceUrl`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_media_downloads_createdAt` ON `media_downloads` (`createdAt`)")
+            }
+        }
 
         /**
          * Explicit migration registry so schema upgrades preserve user playlists,
          * favorites, bookmarks, playback progress, and encrypted vault pointers.
          */
-        val ALL_MIGRATIONS: Array<Migration> = emptyArray()
+        val ALL_MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         val CALLBACK = object : Callback() {
             override fun onOpen(db: SupportSQLiteDatabase) {
@@ -106,4 +140,5 @@ object DatabaseModule {
     @Provides fun provideProgressAndBookmarkDao(db: ISmartPlayerDatabase): ProgressAndBookmarkDao = db.progressAndBookmarkDao()
     @Provides fun provideStreamDao(db: ISmartPlayerDatabase): StreamDao = db.streamDao()
     @Provides fun providePrivateAndSubtitleDao(db: ISmartPlayerDatabase): PrivateAndSubtitleDao = db.privateAndSubtitleDao()
+    @Provides fun provideMediaDownloadDao(db: ISmartPlayerDatabase): MediaDownloadDao = db.mediaDownloadDao()
 }

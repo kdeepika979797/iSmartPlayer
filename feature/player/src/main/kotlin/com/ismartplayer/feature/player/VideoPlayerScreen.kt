@@ -71,8 +71,11 @@ import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -152,8 +155,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.ismartplayer.core.common.format.Formatters
+import com.ismartplayer.core.common.media.MediaFormats
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.AspectRatioMode
+import com.ismartplayer.domain.model.DownloadStatus
 import com.ismartplayer.domain.model.RepeatModeOption
 import com.ismartplayer.playback.floating.FloatingPlayerService
 import kotlinx.coroutines.delay
@@ -180,6 +185,9 @@ fun VideoPlayerScreen(
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val subSearch by viewModel.subtitleSearch.collectAsStateWithLifecycle()
+    val currentDownload by viewModel.currentDownload.collectAsStateWithLifecycle()
+    val downloadFeedback by viewModel.downloadFeedback.collectAsStateWithLifecycle()
+    val isRemoteStream = MediaFormats.isRemoteStreamUri(state.currentItem?.uri)
 
     var controlsVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
@@ -207,6 +215,7 @@ fun VideoPlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showBookmarkSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+    var showDownloadDialog by remember { mutableStateOf(false) }
     var subtitleQuery by remember { mutableStateOf("") }
     var subtitleLang by remember { mutableStateOf(prefs.defaultSubtitleLanguage) }
     var apiKeyDraft by remember { mutableStateOf("") }
@@ -248,7 +257,13 @@ fun VideoPlayerScreen(
         if (doubleTapHint != null) { delay(700); doubleTapHint = null }
     }
     LaunchedEffect(toastBadge) {
-        if (toastBadge != null) { delay(1800); toastBadge = null }
+        if (toastBadge != null) { delay(2200); toastBadge = null }
+    }
+    LaunchedEffect(downloadFeedback) {
+        downloadFeedback?.let {
+            toastBadge = it
+            viewModel.clearDownloadFeedback()
+        }
     }
 
     // Default orientation preference
@@ -801,6 +816,31 @@ fun VideoPlayerScreen(
                                     }
                                 }
                                 if (!isCompact) {
+                                    if (isRemoteStream) {
+                                        val dlIcon = when (currentDownload?.status) {
+                                            DownloadStatus.COMPLETED -> Icons.Rounded.DownloadDone
+                                            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> Icons.Rounded.Cancel
+                                            else -> Icons.Rounded.Download
+                                        }
+                                        val dlTint = when (currentDownload?.status) {
+                                            DownloadStatus.COMPLETED -> Color(0xFF22C55E)
+                                            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> MaterialTheme.colorScheme.primary
+                                            else -> Color.White
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                when (currentDownload?.status) {
+                                                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> showDownloadDialog = true
+                                                    DownloadStatus.COMPLETED -> showDownloadDialog = true
+                                                    DownloadStatus.FAILED -> viewModel.retryCurrentStreamDownload()
+                                                    else -> viewModel.startCurrentStreamDownload()
+                                                }
+                                            },
+                                            modifier = Modifier.size(44.dp)
+                                        ) {
+                                            Icon(dlIcon, "Download stream", tint = dlTint, modifier = Modifier.size(21.dp))
+                                        }
+                                    }
                                     IconButton(onClick = { captureScreenshot() }, modifier = Modifier.size(44.dp)) {
                                         Icon(Icons.Rounded.CameraAlt, "Screenshot", tint = Color.White, modifier = Modifier.size(21.dp))
                                     }
@@ -819,6 +859,39 @@ fun VideoPlayerScreen(
                                         expanded = showOverflowMenu,
                                         onDismissRequest = { showOverflowMenu = false }
                                     ) {
+                                        if (isRemoteStream) {
+                                            val dl = currentDownload
+                                            val dlMenuText = when (dl?.status) {
+                                                DownloadStatus.DOWNLOADING -> {
+                                                    val pct = dl.progressPercent
+                                                    if (pct != null) "Downloading ($pct%) — Manage" else "Downloading… — Manage"
+                                                }
+                                                DownloadStatus.QUEUED -> "Download Queued — Manage"
+                                                DownloadStatus.COMPLETED -> "Downloaded Offline"
+                                                DownloadStatus.FAILED -> "Retry Stream Download"
+                                                else -> "Download Video for Offline"
+                                            }
+                                            DropdownMenuItem(
+                                                text = { Text(dlMenuText) },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        if (dl?.status == DownloadStatus.COMPLETED) Icons.Rounded.DownloadDone else Icons.Rounded.Download,
+                                                        null
+                                                    )
+                                                },
+                                                onClick = {
+                                                    showOverflowMenu = false
+                                                    when (dl?.status) {
+                                                        DownloadStatus.DOWNLOADING,
+                                                        DownloadStatus.QUEUED,
+                                                        DownloadStatus.COMPLETED -> showDownloadDialog = true
+                                                        DownloadStatus.FAILED -> viewModel.retryCurrentStreamDownload()
+                                                        else -> viewModel.startCurrentStreamDownload()
+                                                    }
+                                                }
+                                            )
+                                            HorizontalDivider()
+                                        }
                                         DropdownMenuItem(
                                             text = { Text("Capture Screenshot") },
                                             leadingIcon = { Icon(Icons.Rounded.CameraAlt, null) },
@@ -997,6 +1070,40 @@ fun VideoPlayerScreen(
                                     }
                                     item {
                                         PlayerMiniChip(Icons.Rounded.Audiotrack, "Audio") { showAudioSheet = true }
+                                    }
+                                    if (isRemoteStream) {
+                                        item {
+                                            val dl = currentDownload
+                                            val label = when (dl?.status) {
+                                                DownloadStatus.QUEUED -> "Queued"
+                                                DownloadStatus.DOWNLOADING -> dl.progressPercent?.let { "$it%" } ?: "Saving…"
+                                                DownloadStatus.COMPLETED -> "Saved"
+                                                DownloadStatus.FAILED -> "Retry DL"
+                                                else -> "Download"
+                                            }
+                                            val icon = when (dl?.status) {
+                                                DownloadStatus.COMPLETED -> Icons.Rounded.DownloadDone
+                                                else -> Icons.Rounded.Download
+                                            }
+                                            val activeHighlight = dl?.status in setOf(
+                                                DownloadStatus.QUEUED,
+                                                DownloadStatus.DOWNLOADING,
+                                                DownloadStatus.COMPLETED
+                                            )
+                                            PlayerMiniChip(
+                                                icon = icon,
+                                                label = label,
+                                                highlighted = activeHighlight
+                                            ) {
+                                                when (dl?.status) {
+                                                    DownloadStatus.QUEUED,
+                                                    DownloadStatus.DOWNLOADING,
+                                                    DownloadStatus.COMPLETED -> showDownloadDialog = true
+                                                    DownloadStatus.FAILED -> viewModel.retryCurrentStreamDownload()
+                                                    else -> viewModel.startCurrentStreamDownload()
+                                                }
+                                            }
+                                        }
                                     }
                                     item {
                                         PlayerMiniChip(
@@ -1320,6 +1427,85 @@ fun VideoPlayerScreen(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showDownloadDialog) {
+        val dl = currentDownload
+        AlertDialog(
+            onDismissRequest = { showDownloadDialog = false },
+            title = {
+                Text(
+                    when (dl?.status) {
+                        DownloadStatus.COMPLETED -> "Saved for Offline Playback"
+                        DownloadStatus.QUEUED -> "Download Queued"
+                        DownloadStatus.DOWNLOADING -> "Downloading Video"
+                        else -> "Stream Download"
+                    }
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        state.currentItem?.title ?: dl?.title.orEmpty(),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    when (dl?.status) {
+                        DownloadStatus.DOWNLOADING -> {
+                            val detail = when {
+                                dl.totalSegments > 0 -> "Segment ${dl.completedSegments}/${dl.totalSegments} • ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                                dl.totalBytes > 0L -> "${Formatters.formatFileSize(dl.downloadedBytes)} / ${Formatters.formatFileSize(dl.totalBytes)} (${dl.progressPercent ?: 0}%)"
+                                else -> "Downloaded ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                            }
+                            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val frac = dl.progressFraction
+                            if (frac != null) {
+                                LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
+                            } else {
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                        DownloadStatus.QUEUED -> {
+                            Text("Waiting to start…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+                        DownloadStatus.COMPLETED -> {
+                            Text(
+                                "File: ${dl.fileName} (${Formatters.formatFileSize(dl.downloadedBytes)}). Available offline in Movies/iSmartPlayer and Home → Downloads.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> Unit
+                    }
+                }
+            },
+            confirmButton = {
+                when (dl?.status) {
+                    DownloadStatus.QUEUED, DownloadStatus.DOWNLOADING -> {
+                        TextButton(onClick = {
+                            viewModel.cancelCurrentStreamDownload()
+                            showDownloadDialog = false
+                        }) { Text("Cancel Download", color = MaterialTheme.colorScheme.error) }
+                    }
+                    DownloadStatus.COMPLETED -> {
+                        TextButton(onClick = {
+                            viewModel.startCurrentStreamDownload()
+                            showDownloadDialog = false
+                        }) { Text("Download Again") }
+                    }
+                    else -> {
+                        TextButton(onClick = { showDownloadDialog = false }) { Text("OK") }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDownloadDialog = false }) {
+                    Text(if (dl?.status == DownloadStatus.DOWNLOADING || dl?.status == DownloadStatus.QUEUED) "Keep Downloading" else "Close")
+                }
+            }
+        )
     }
 }
 

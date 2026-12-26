@@ -351,7 +351,10 @@ private fun ISmartPlayerAppRoot(
                         ContinueWatchingScreen(onBack = { navController.popBackStack() }, onPlayMedia = ::playAndOpen)
                     }
                     composable(Routes.DOWNLOADS) {
-                        DownloadsScreen(onBack = { navController.popBackStack() })
+                        DownloadsScreen(
+                            onBack = { navController.popBackStack() },
+                            onPlayMedia = ::playAndOpen
+                        )
                     }
                     composable(Routes.NETWORK) {
                         NetworkScreen(

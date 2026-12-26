@@ -15,6 +15,7 @@ import com.hierynomus.mssmb2.SMB2ShareAccess
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.share.DiskShare
+import com.ismartplayer.core.common.media.StreamCredentialRegistry
 import com.ismartplayer.core.security.KeystoreCryptoEngine
 import com.ismartplayer.domain.repository.NetworkRepository
 import com.ismartplayer.domain.repository.PrivateFolderRepository
@@ -27,40 +28,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.EnumSet
-import java.util.concurrent.ConcurrentHashMap
-
-/**
- * Credential lookup map populated securely from EncryptedCredentialStore prior to playback.
- * Keyed by normalized URL or host so Basic/SMB/FTP auth is never leaked to third parties.
- */
-object StreamCredentialRegistry {
-    private val map = ConcurrentHashMap<String, Pair<String, String>>()
-
-    fun register(uriOrHost: String, username: String, password: String) {
-        map[uriOrHost] = username to password
-        runCatching {
-            val host = Uri.parse(uriOrHost).host
-            if (!host.isNullOrBlank()) map[host] = username to password
-        }
-    }
-
-    fun resolve(uri: Uri): Pair<String, String>? {
-        val raw = uri.toString()
-        map[raw]?.let { return it }
-        uri.host?.let { host -> map[host]?.let { return it } }
-        val userInfo = uri.userInfo
-        if (!userInfo.isNullOrBlank()) {
-            val user = userInfo.substringBefore(':')
-            val pass = userInfo.substringAfter(':', "")
-            return user to pass
-        }
-        return null
-    }
-
-    fun clear() {
-        map.clear()
-    }
-}
 
 /**
  * Zero-plaintext-disk Media3 DataSource for AES-256-GCM encrypted vault files (`vault://<id>`).
@@ -166,7 +133,7 @@ class SmbDataSource : BaseDataSource(/* isNetwork = */ true) {
             throw IOException("Invalid SMB path: $uri")
         }
 
-        val creds = StreamCredentialRegistry.resolve(uri)
+        val creds = StreamCredentialRegistry.resolve(uri.toString())
         val client = SMBClient().also { smbClient = it }
         val conn = client.connect(host, port).also { connection = it }
         val auth = if (creds == null || creds.first.isBlank()) {
@@ -245,7 +212,7 @@ class FtpDataSource : BaseDataSource(/* isNetwork = */ true) {
         val host = uri.host ?: throw IOException("FTP host missing")
         val port = if (uri.port > 0) uri.port else 21
         val path = uri.path.orEmpty()
-        val creds = StreamCredentialRegistry.resolve(uri)
+        val creds = StreamCredentialRegistry.resolve(uri.toString())
         val user = creds?.first?.takeIf { it.isNotBlank() } ?: "anonymous"
         val pass = if (creds == null || creds.first.isBlank()) "anonymous@local" else creds.second
 
@@ -319,7 +286,7 @@ class CompositeDataSourceFactory(
         val okHttpWithAuth = okHttpClient.newBuilder()
             .addInterceptor { chain ->
                 val req = chain.request()
-                val creds = StreamCredentialRegistry.resolve(Uri.parse(req.url.toString()))
+                val creds = StreamCredentialRegistry.resolve(req.url.toString())
                 val nextReq = if (creds != null && req.header("Authorization") == null) {
                     req.newBuilder()
                         .header("Authorization", Credentials.basic(creds.first, creds.second))

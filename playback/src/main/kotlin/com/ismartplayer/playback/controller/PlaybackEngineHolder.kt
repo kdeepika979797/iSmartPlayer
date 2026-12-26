@@ -35,7 +35,7 @@ import com.ismartplayer.domain.usecase.GetResumePositionUseCase
 import com.ismartplayer.domain.usecase.SavePlaybackProgressUseCase
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
-import com.ismartplayer.playback.datasource.StreamCredentialRegistry
+import com.ismartplayer.core.common.media.StreamCredentialRegistry
 import com.ismartplayer.playback.model.PlaybackStats
 import com.ismartplayer.playback.model.PlaybackUiState
 import com.ismartplayer.playback.model.TrackOption
