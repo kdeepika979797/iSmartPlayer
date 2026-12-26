@@ -580,7 +580,7 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         if (plan.isLive) throw IOException("Live MPEG-DASH streams cannot be downloaded.")
         if (plan.isDrmProtected) throw IOException("DRM-protected MPEG-DASH streams cannot be downloaded.")
 
-        val primary = if (isAudio) (plan.audioTrack ?: plan.videoTrack) else (plan.videoTrack ?: plan.audioTrack)
+        val primary: DashTrackPlan = (if (isAudio) plan.audioTrack ?: plan.videoTrack else plan.videoTrack ?: plan.audioTrack)
             ?: throw IOException("No downloadable video or audio representations found in DASH manifest.")
         val secondaryAudio = if (!isAudio && plan.videoTrack != null) plan.audioTrack else null
 
