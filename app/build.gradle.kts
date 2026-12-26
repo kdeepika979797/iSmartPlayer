@@ -10,12 +10,16 @@ android {
     namespace = "com.ismartplayer.video"
     compileSdk = 36
 
+    val appEnv = System.getenv("APP_ENV")?.lowercase()?.takeIf { it in setOf("dev", "qa", "prod") } ?: "prod"
+
     defaultConfig {
         applicationId = "com.ismartplayer.video"
         minSdk = 26
         targetSdk = 36
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(3) ?: 3
         versionName = "1.0.0"
+        manifestPlaceholders["appName"] = "iSmartPlayer"
+        buildConfigField("String", "APP_ENV", "\"$appEnv\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -49,11 +53,31 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
+            applicationIdSuffix = if (appEnv == "prod") ".debug" else ".$appEnv.debug"
+            versionNameSuffix = if (appEnv == "prod") "-debug" else "-$appEnv-debug"
+            manifestPlaceholders["appName"] = if (appEnv == "prod") {
+                "iSmartPlayer Debug"
+            } else {
+                "iSmartPlayer ${appEnv.uppercase()} Debug"
+            }
             isMinifyEnabled = false
         }
         release {
+            when (appEnv) {
+                "dev" -> {
+                    applicationIdSuffix = ".dev"
+                    versionNameSuffix = "-dev"
+                    manifestPlaceholders["appName"] = "iSmartPlayer Dev"
+                }
+                "qa" -> {
+                    applicationIdSuffix = ".qa"
+                    versionNameSuffix = "-qa"
+                    manifestPlaceholders["appName"] = "iSmartPlayer QA"
+                }
+                else -> {
+                    manifestPlaceholders["appName"] = "iSmartPlayer"
+                }
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             if (hasReleaseSigning) {

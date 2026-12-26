@@ -237,6 +237,7 @@ internal fun DrawScope.drawLivingBackdropScene(
     )
 
     when (mode) {
+        AppThemeMode.LIQUID_GLASS -> drawLiquidGlassBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.SPIDER_VERSE -> drawSpiderVerseBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.LATVERIA_DOOM -> drawDoomBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.SYNTHWAVE_84 -> drawSynthwaveBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
@@ -260,6 +261,7 @@ private fun DrawScope.drawLivingForegroundMotif(
     isMini: Boolean
 ) {
     when (mode) {
+        AppThemeMode.LIQUID_GLASS -> drawLiquidGlassBubbles(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.SPIDER_VERSE -> drawSwingingSpiderAndWeb(primary, secondary, loop, pulse, intensity, isMini)
         AppThemeMode.LATVERIA_DOOM -> drawDoomArcaneSigilAndSparks(primary, secondary, loop, pulse, intensity, isMini)
         AppThemeMode.SYNTHWAVE_84 -> drawSynthwaveSunFlare(primary, secondary, tertiary, loop, pulse, intensity, isMini)
@@ -1083,5 +1085,188 @@ private fun DrawScope.drawCosmicBlackHoleAndComet(
             cap = StrokeCap.Round
         )
         drawCircle(Color.White.copy(alpha = fade * intensity), if (isMini) 1.8f else 4f, head)
+    }
+}
+
+// ========================= LIQUID GLASS: IRIDESCENT AURORA RIBBONS & PRISM BUBBLES =========================
+
+private fun DrawScope.drawLiquidGlassBackdrop(
+    sky: Color,
+    lavender: Color,
+    rose: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    // Soft deep-crystal ambient wash so frosted white glass cards pop with clear refraction
+    drawRect(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color(0xFF0A1D36).copy(alpha = 0.72f * intensity),
+                Color(0xFF15193B).copy(alpha = 0.56f * intensity),
+                Color(0xFF071629).copy(alpha = 0.78f * intensity)
+            ),
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+    )
+
+    // Drifting iridescent aurora ribbon 1 (cyan -> lavender)
+    val r1Y = h * (0.26f + 0.06f * sin(phase))
+    val ribbon1 = Path().apply {
+        moveTo(-w * 0.1f, r1Y)
+        cubicTo(
+            w * 0.25f, r1Y - h * 0.14f * cos(phase),
+            w * 0.65f, r1Y + h * 0.16f * sin(phase + 1.1f),
+            w * 1.1f, r1Y - h * 0.08f * sin(phase)
+        )
+    }
+    drawPath(
+        path = ribbon1,
+        brush = Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                sky.copy(alpha = 0.30f * pulse * intensity),
+                lavender.copy(alpha = 0.28f * pulse * intensity),
+                Color.Transparent
+            )
+        ),
+        style = Stroke(width = if (isMini) 24f else 150f, cap = StrokeCap.Round)
+    )
+
+    // Drifting iridescent aurora ribbon 2 (rose -> sky)
+    val r2Y = h * (0.68f - 0.07f * cos(phase))
+    val ribbon2 = Path().apply {
+        moveTo(-w * 0.1f, r2Y + h * 0.05f * cos(phase))
+        cubicTo(
+            w * 0.30f, r2Y + h * 0.14f * sin(phase + 0.6f),
+            w * 0.72f, r2Y - h * 0.12f * cos(phase + 0.9f),
+            w * 1.1f, r2Y + h * 0.04f * sin(phase)
+        )
+    }
+    drawPath(
+        path = ribbon2,
+        brush = Brush.horizontalGradient(
+            listOf(
+                Color.Transparent,
+                rose.copy(alpha = 0.22f * pulse * intensity),
+                sky.copy(alpha = 0.24f * pulse * intensity),
+                Color.Transparent
+            )
+        ),
+        style = Stroke(width = if (isMini) 20f else 130f, cap = StrokeCap.Round)
+    )
+
+    // Soft prism specular light beam sweeping diagonally across the glass backdrop
+    val sheenX = -w * 0.35f + (w * 1.85f) * ((loop * 1.15f) % 1f)
+    drawLine(
+        brush = Brush.linearGradient(
+            listOf(
+                Color.Transparent,
+                Color.White.copy(alpha = 0.11f * intensity),
+                sky.copy(alpha = 0.10f * intensity),
+                Color.Transparent
+            ),
+            start = Offset(sheenX - (if (isMini) 18f else 90f), 0f),
+            end = Offset(sheenX + (if (isMini) 18f else 90f), 0f)
+        ),
+        start = Offset(sheenX, -20f),
+        end = Offset(sheenX - h * 0.32f, h + 20f),
+        strokeWidth = if (isMini) 18f else 135f
+    )
+}
+
+private fun DrawScope.drawLiquidGlassBubbles(
+    sky: Color,
+    lavender: Color,
+    rose: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val count = if (isMini) 5 else 11
+
+    for (i in 0 until count) {
+        val speed = 0.55f + (i % 3) * 0.22f
+        val yProg = (loop * speed + i * 0.29f) % 1f
+        val baseX = ((i * 0.23f + 0.09f) % 0.88f) + 0.06f
+        val sway = 0.032f * sin(yProg * 2f * PI.toFloat() + i * 1.3f)
+        val cx = w * (baseX + sway)
+        val cy = h * (1.08f - yProg * 1.16f)
+        val radius = if (isMini) {
+            6f + (i % 3) * 3.5f
+        } else {
+            16f + (i % 4) * 14f
+        }
+        val fade = (sin(yProg * PI).toFloat().coerceIn(0f, 1f) * 0.90f + 0.10f) * intensity
+        val tint = when (i % 3) {
+            0 -> sky
+            1 -> lavender
+            else -> rose
+        }
+
+        // Translucent glass sphere fill
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.15f * fade),
+                    tint.copy(alpha = 0.10f * fade),
+                    Color.Transparent
+                ),
+                center = Offset(cx - radius * 0.28f, cy - radius * 0.28f),
+                radius = radius * 1.15f
+            ),
+            radius = radius,
+            center = Offset(cx, cy)
+        )
+
+        // Iridescent specular glass rim
+        drawCircle(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = 0.62f * fade),
+                    tint.copy(alpha = 0.36f * fade),
+                    Color.White.copy(alpha = 0.20f * fade)
+                ),
+                start = Offset(cx - radius, cy - radius),
+                end = Offset(cx + radius, cy + radius)
+            ),
+            radius = radius,
+            center = Offset(cx, cy),
+            style = Stroke(width = if (isMini) 0.9f else 1.6f)
+        )
+
+        // Crisp top-left crescent specular highlight
+        val arcR = radius * 0.62f
+        drawArc(
+            color = Color.White.copy(alpha = 0.68f * pulse * fade),
+            startAngle = 200f,
+            sweepAngle = 55f,
+            useCenter = false,
+            topLeft = Offset(cx - arcR, cy - arcR),
+            size = Size(arcR * 2f, arcR * 2f),
+            style = Stroke(width = if (isMini) 1.0f else 2.2f, cap = StrokeCap.Round)
+        )
+    }
+
+    // Subtle floating crystal glints
+    val starCount = if (isMini) 3 else 7
+    for (i in 0 until starCount) {
+        val sx = w * ((i * 0.31f + 0.12f) % 0.88f)
+        val sy = h * ((i * 0.27f + 0.18f) % 0.78f)
+        val twinkle = (0.35f + 0.65f * abs(sin(loop * 2f * PI.toFloat() * 2f + i * 1.7f))) * intensity
+        draw4PointStar(
+            center = Offset(sx, sy),
+            radius = (if (isMini) 3.5f else 9f) * (0.7f + 0.3f * pulse),
+            color = Color.White.copy(alpha = 0.55f * twinkle)
+        )
     }
 }

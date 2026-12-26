@@ -2,7 +2,7 @@ name: Build iSmartPlayer APKs
 
 on:
   push:
-    branches: [ main, master ]
+    branches: [ main, master, prod, qa, QA, dev, Dev ]
   workflow_dispatch:
 
 permissions:
@@ -14,6 +14,54 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Resolve deployment environment
+        run: |
+          BRANCH_RAW="${GITHUB_REF_NAME}"
+          BRANCH_LOWER="$(echo "$BRANCH_RAW" | tr '[:upper:]' '[:lower:]')"
+          case "$BRANCH_LOWER" in
+            dev)
+              APP_ENV="dev"
+              ENV_DISPLAY="Dev"
+              RELEASE_TAG="v1.0.0-dev.${{ github.run_number }}"
+              IS_PRERELEASE="true"
+              RELEASE_PKG="com.ismartplayer.video.dev"
+              DEBUG_PKG="com.ismartplayer.video.dev.debug"
+              DEBUG_APK="iSmartPlayer-v1.0.0-dev-debug.apk"
+              RELEASE_APK="iSmartPlayer-v1.0.0-dev-release.apk"
+              ;;
+            qa)
+              APP_ENV="qa"
+              ENV_DISPLAY="QA"
+              RELEASE_TAG="v1.0.0-qa.${{ github.run_number }}"
+              IS_PRERELEASE="true"
+              RELEASE_PKG="com.ismartplayer.video.qa"
+              DEBUG_PKG="com.ismartplayer.video.qa.debug"
+              DEBUG_APK="iSmartPlayer-v1.0.0-qa-debug.apk"
+              RELEASE_APK="iSmartPlayer-v1.0.0-qa-release.apk"
+              ;;
+            *)
+              APP_ENV="prod"
+              ENV_DISPLAY="Prod"
+              RELEASE_TAG="v1.0.0-build.${{ github.run_number }}"
+              IS_PRERELEASE="false"
+              RELEASE_PKG="com.ismartplayer.video"
+              DEBUG_PKG="com.ismartplayer.video.debug"
+              DEBUG_APK="iSmartPlayer-v1.0.0-debug.apk"
+              RELEASE_APK="iSmartPlayer-v1.0.0-release.apk"
+              ;;
+          esac
+          {
+            echo "APP_ENV=$APP_ENV"
+            echo "ENV_DISPLAY=$ENV_DISPLAY"
+            echo "RELEASE_TAG=$RELEASE_TAG"
+            echo "IS_PRERELEASE=$IS_PRERELEASE"
+            echo "RELEASE_PKG=$RELEASE_PKG"
+            echo "DEBUG_PKG=$DEBUG_PKG"
+            echo "DEBUG_APK=$DEBUG_APK"
+            echo "RELEASE_APK=$RELEASE_APK"
+          } >> "$GITHUB_ENV"
+          echo "Building channel=$ENV_DISPLAY (APP_ENV=$APP_ENV, branch=$BRANCH_RAW, tag=$RELEASE_TAG, prerelease=$IS_PRERELEASE)"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v6
@@ -51,7 +99,7 @@ jobs:
             echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=persistent-secret" >> "$GITHUB_ENV"
           else
-            echo "No persistent keystore secrets configured; generating ephemeral signing key for installable production APK."
+            echo "No persistent keystore secrets configured; generating ephemeral signing key for installable ${ENV_DISPLAY} APK."
             EPHEMERAL_PASS="$(openssl rand -hex 24)"
             echo "::add-mask::$EPHEMERAL_PASS"
             keytool -genkeypair \
@@ -72,7 +120,7 @@ jobs:
             echo "SIGNING_MODE=ephemeral-ci" >> "$GITHUB_ENV"
             {
               echo "### Signing Note: Ephemeral CI Keystore"
-              echo "No persistent keystore secrets were detected, so this APK uses a temporary key."
+              echo "No persistent keystore secrets were detected, so this ${ENV_DISPLAY} APK uses a temporary key."
               echo "To enable seamless **in-place updates** without uninstalling first, generate your own keystore locally and set these 4 GitHub Secrets:"
               echo "- \`RELEASE_KEYSTORE_BASE64\`"
               echo "- \`RELEASE_STORE_PASSWORD\`"
@@ -83,16 +131,19 @@ jobs:
 
       - name: Run unit tests
         env:
+          APP_ENV: ${{ env.APP_ENV }}
           VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
         env:
+          APP_ENV: ${{ env.APP_ENV }}
           VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Build Signed Production Release APK
+      - name: Build Signed Release APK
         env:
+          APP_ENV: ${{ env.APP_ENV }}
           VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
@@ -103,45 +154,62 @@ jobs:
           RELEASE_SRC=$(find app/build/outputs/apk/release -name "*.apk" ! -name "*unsigned*" | head -n 1)
           test -n "$DEBUG_SRC" || { echo "Debug APK not found"; exit 1; }
           test -n "$RELEASE_SRC" || { echo "Signed release APK not found"; ls -la app/build/outputs/apk/release; exit 1; }
-          cp "$DEBUG_SRC" dist-apks/iSmartPlayer-v1.0.0-debug.apk
-          cp "$RELEASE_SRC" dist-apks/iSmartPlayer-v1.0.0-release.apk
+          cp "$DEBUG_SRC" "dist-apks/${DEBUG_APK}"
+          cp "$RELEASE_SRC" "dist-apks/${RELEASE_APK}"
           APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
-          echo "=== Debug APK signature ==="
-          "$APKSIGNER" verify --print-certs dist-apks/iSmartPlayer-v1.0.0-debug.apk
-          echo "=== Production Release APK signature ==="
-          "$APKSIGNER" verify --print-certs dist-apks/iSmartPlayer-v1.0.0-release.apk
+          echo "=== Debug APK signature (${DEBUG_PKG}) ==="
+          "$APKSIGNER" verify --print-certs "dist-apks/${DEBUG_APK}"
+          echo "=== ${ENV_DISPLAY} Release APK signature (${RELEASE_PKG}) ==="
+          "$APKSIGNER" verify --print-certs "dist-apks/${RELEASE_APK}"
           ls -lh dist-apks/
           sha256sum dist-apks/*.apk
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: iSmartPlayer-debug-apk
-          path: dist-apks/iSmartPlayer-v1.0.0-debug.apk
+          name: iSmartPlayer-${{ env.APP_ENV }}-debug-apk
+          path: dist-apks/${{ env.DEBUG_APK }}
           if-no-files-found: error
 
-      - name: Upload Production Release APK artifact
+      - name: Upload Release APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: iSmartPlayer-release-apk
-          path: dist-apks/iSmartPlayer-v1.0.0-release.apk
+          name: iSmartPlayer-${{ env.APP_ENV }}-release-apk
+          path: dist-apks/${{ env.RELEASE_APK }}
           if-no-files-found: error
 
       - name: Publish GitHub Release with direct APK downloads
-        if: github.ref == 'refs/heads/main'
+        if: >-
+          github.ref == 'refs/heads/main' ||
+          github.ref == 'refs/heads/master' ||
+          github.ref == 'refs/heads/prod' ||
+          github.ref == 'refs/heads/qa' ||
+          github.ref == 'refs/heads/QA' ||
+          github.ref == 'refs/heads/dev' ||
+          github.ref == 'refs/heads/Dev'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="v1.0.0-build.${{ github.run_number }}"
-          NOTES="iSmartPlayer Android APKs built from commit ${{ github.sha }} (versionCode: ${{ github.run_number }}, signing mode: ${SIGNING_MODE}).
-          
-          - **iSmartPlayer-v1.0.0-release.apk**: Production R8-minified, resource-shrunk, V1/V2/V3 signed APK (\`com.ismartplayer.video\`).
-          - **iSmartPlayer-v1.0.0-debug.apk**: Debug APK (\`com.ismartplayer.video.debug\`), installable side-by-side.
-          
-          Note: If signing mode is \`ephemeral-ci\`, this production APK is signed with a freshly generated CI key so it installs directly on your device. For future in-place upgrades or Play Store publishing, configure your own persistent keystore in repository Secrets (\`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\`, \`RELEASE_KEY_ALIAS\`, \`RELEASE_KEY_PASSWORD\`)."
-          gh release create "$TAG" \
-            dist-apks/iSmartPlayer-v1.0.0-debug.apk \
-            dist-apks/iSmartPlayer-v1.0.0-release.apk \
-            --title "iSmartPlayer v1.0.0 (Build #${{ github.run_number }})" \
-            --notes "$NOTES" \
-            --latest
+          NOTES="iSmartPlayer **${ENV_DISPLAY}** Android APKs built from branch \`${GITHUB_REF_NAME}\` at commit ${{ github.sha }} (versionCode: ${{ github.run_number }}, signing mode: ${SIGNING_MODE}).
+
+          - **${RELEASE_APK}**: ${ENV_DISPLAY} R8-minified, resource-shrunk, V1/V2/V3 signed APK (\`${RELEASE_PKG}\`). Installs side-by-side with other environments.
+          - **${DEBUG_APK}**: ${ENV_DISPLAY} Debug APK (\`${DEBUG_PKG}\`), installable side-by-side.
+
+          Promotion flow: \`Dev\` → Pull Request → \`qa\` → Pull Request → \`main\` (Prod).
+
+          Note: If signing mode is \`ephemeral-ci\`, this APK is signed with a freshly generated CI key so it installs directly on your device. For future in-place upgrades or Play Store publishing, configure your own persistent keystore in repository Secrets (\`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\`, \`RELEASE_KEY_ALIAS\`, \`RELEASE_KEY_PASSWORD\`)."
+          if [ "$IS_PRERELEASE" = "true" ]; then
+            gh release create "$RELEASE_TAG" \
+              "dist-apks/${DEBUG_APK}" \
+              "dist-apks/${RELEASE_APK}" \
+              --title "iSmartPlayer ${ENV_DISPLAY} (Build #${{ github.run_number }})" \
+              --notes "$NOTES" \
+              --prerelease
+          else
+            gh release create "$RELEASE_TAG" \
+              "dist-apks/${DEBUG_APK}" \
+              "dist-apks/${RELEASE_APK}" \
+              --title "iSmartPlayer v1.0.0 (Build #${{ github.run_number }})" \
+              --notes "$NOTES" \
+              --latest
+          fi

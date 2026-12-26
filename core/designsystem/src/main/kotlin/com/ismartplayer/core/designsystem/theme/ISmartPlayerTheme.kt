@@ -41,6 +41,18 @@ enum class AppThemeMode(
     val isConceptTheme: Boolean = false
 ) {
     // Movie-Concept & Gen-Z Signature Themes
+    LIQUID_GLASS(
+        displayName = "Liquid Glass",
+        description = "Crystal frosted transparent UI",
+        previewBg = Color(0xFF07111E),
+        previewSurface = Color(0xFF142A42),
+        previewText = Color(0xFFF4F9FF),
+        vibeTag = "GLASS",
+        auraPrimary = Color(0xFF7DD3FC),
+        auraSecondary = Color(0xFFC4B5FD),
+        defaultAccent = AccentPalette.CRYSTAL_GLASS,
+        isConceptTheme = true
+    ),
     LATVERIA_DOOM(
         displayName = "Latveria Doom",
         description = "Forged armor & emerald hex",
@@ -211,6 +223,15 @@ enum class AccentPalette(
     val onSecondary: Color = Color.White
 ) {
     // Concept-inspired signature accents
+    CRYSTAL_GLASS(
+        displayName = "Crystal Frosted Glass",
+        shortName = "Glass",
+        primary = Color(0xFF7DD3FC),
+        secondary = Color(0xFFC4B5FD),
+        tertiary = Color(0xFFF9A8D4),
+        onPrimary = Color(0xFF041826),
+        onSecondary = Color(0xFF180D2F)
+    ),
     DOOM_EMERALD(
         displayName = "Doom Emerald & Steel",
         shortName = "Doom",
@@ -532,6 +553,13 @@ private fun animateThemeColor(target: Color): Color {
 }
 
 private fun shapesForTheme(mode: AppThemeMode): Shapes = when (mode) {
+    AppThemeMode.LIQUID_GLASS -> Shapes(
+        extraSmall = RoundedCornerShape(10.dp),
+        small = RoundedCornerShape(16.dp),
+        medium = RoundedCornerShape(22.dp),
+        large = RoundedCornerShape(26.dp),
+        extraLarge = RoundedCornerShape(32.dp)
+    )
     AppThemeMode.LATVERIA_DOOM -> Shapes(
         extraSmall = CutCornerShape(4.dp),
         small = CutCornerShape(8.dp),
@@ -592,6 +620,7 @@ private fun shapesForTheme(mode: AppThemeMode): Shapes = when (mode) {
 }
 
 private fun taglineForTheme(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.LIQUID_GLASS -> "Crystal frosted transparent UI • Aurora ribbons • Prism bubbles"
     AppThemeMode.LATVERIA_DOOM -> "Arcane hex reactor • Forged armor sheen • Plasma embers"
     AppThemeMode.SPIDER_VERSE -> "Swinging spider • Live web shots • Glitch halftones"
     AppThemeMode.SYNTHWAVE_84 -> "Outrun striped sun • Scrolling neon grid • VHS stars"
@@ -628,6 +657,17 @@ fun ISmartPlayerTheme(
                 else -> base
             }
         }
+        themeMode == AppThemeMode.LIQUID_GLASS -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF07111E),
+            surface = Color(0xFF102033),
+            surfaceVariant = Color(0xFF182F4A),
+            surfaceHigh = Color(0xFF223F61),
+            outline = Color(0x80BAE6FD),
+            outlineVariant = Color(0x40FFFFFF),
+            onSurface = Color(0xFFF4F9FF),
+            onMuted = Color(0xFFC2D7E8)
+        )
         themeMode == AppThemeMode.LATVERIA_DOOM -> buildDarkColors(
             palette = accentPalette,
             bg = Color(0xFF060A08),
@@ -798,6 +838,7 @@ fun ISmartPlayerTheme(
         isConceptTheme = themeMode.isConceptTheme,
         themeEffectsLevel = effectsLevel,
         cardAlpha = when {
+            themeMode == AppThemeMode.LIQUID_GLASS && effectsLevel != "OFF" -> 0.24f
             themeMode.isConceptTheme && effectsLevel != "OFF" -> 0.78f
             themeMode == AppThemeMode.LIGHT -> 0.96f
             else -> 0.94f

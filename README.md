@@ -73,3 +73,26 @@ Open `/home/antigravity/iSmartPlayer` in **Android Studio** (JDK 17 or 21), or r
 ```
 
 *(Release APK signing credentials should be supplied via your local keystore / `signingConfigs` before Play Store or sideload distribution.)*
+
+---
+
+## Deployment Environments (`Dev → QA → Prod`)
+
+iSmartPlayer supports side-by-side **Dev**, **QA**, and **Prod** installs driven by branch name in GitHub Actions (`.github/workflows/build-apk.yml`) and the `APP_ENV` variable in `app/build.gradle.kts`:
+
+| Environment | Branch | Package ID (Release) | App Name | Release Channel |
+| --- | --- | --- | --- | --- |
+| **Dev** | `Dev` / `dev` | `com.ismartplayer.video.dev` | `iSmartPlayer Dev` | GitHub Pre-release (`v1.0.0-dev.<n>`) |
+| **QA** | `qa` / `QA` | `com.ismartplayer.video.qa` | `iSmartPlayer QA` | GitHub Pre-release (`v1.0.0-qa.<n>`) |
+| **Prod** | `main` / `master` / `prod` | `com.ismartplayer.video` | `iSmartPlayer` | Latest GitHub Release (`v1.0.0-build.<n>`) |
+
+Promotion flow: commit/verify on **`Dev`** → open Pull Request to **`qa`** for QA testing → open Pull Request to **`main`** for Production release.
+
+To build a specific environment locally:
+
+```bash
+APP_ENV=dev ./gradlew assembleRelease
+APP_ENV=qa ./gradlew assembleRelease
+APP_ENV=prod ./gradlew assembleRelease
+```
+

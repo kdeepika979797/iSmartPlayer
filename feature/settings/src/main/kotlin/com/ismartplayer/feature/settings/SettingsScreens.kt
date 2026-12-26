@@ -531,6 +531,7 @@ private fun SettingsCard(content: @Composable androidx.compose.foundation.layout
     Surface(
         shape = MaterialTheme.shapes.large,
         color = themeGlassSurface(selected = false),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = themeCardBorder(selected = false)
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)

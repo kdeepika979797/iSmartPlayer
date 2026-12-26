@@ -22,6 +22,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -255,9 +257,16 @@ private fun ISmartPlayerAppRoot(
     }
 
     val atmosphere = LocalThemeAtmosphere.current
+    val isGlass = atmosphere.mode == AppThemeMode.LIQUID_GLASS
     AnimatedCinemaBackdrop(enabled = currentRoute != Routes.VIDEO_PLAYER) {
+        // Living floating motifs rendered behind interactive TopAppBar icons so icons stay crisp
+        if (currentRoute != Routes.VIDEO_PLAYER) {
+            LivingThemeForegroundOverlay()
+        }
         Scaffold(
             containerColor = Color.Transparent,
+            // Inner screens own top status-bar/cutout insets via their TopAppBar; prevent double top gap!
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 AnimatedVisibility(
                     visible = showChrome && !useNavigationRail,
@@ -285,28 +294,39 @@ private fun ISmartPlayerAppRoot(
                                 }
                             )
                         }
-                        // Luminous theme accent hairline above frosted NavigationBar
+                        // Luminous theme accent / specular glass hairline above frosted NavigationBar
                         if (atmosphere.isConceptTheme) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(1.5.dp)
+                                    .height(if (isGlass) 1.2.dp else 1.5.dp)
                                     .background(
                                         Brush.horizontalGradient(
-                                            listOf(
-                                                Color.Transparent,
-                                                atmosphere.auraPrimary.copy(alpha = 0.85f),
-                                                atmosphere.auraSecondary.copy(alpha = 0.85f),
-                                                Color.Transparent
-                                            )
+                                            if (isGlass) {
+                                                listOf(
+                                                    Color.White.copy(alpha = 0.08f),
+                                                    Color.White.copy(alpha = 0.62f),
+                                                    atmosphere.auraPrimary.copy(alpha = 0.60f),
+                                                    Color.White.copy(alpha = 0.12f)
+                                                )
+                                            } else {
+                                                listOf(
+                                                    Color.Transparent,
+                                                    atmosphere.auraPrimary.copy(alpha = 0.85f),
+                                                    atmosphere.auraSecondary.copy(alpha = 0.85f),
+                                                    Color.Transparent
+                                                )
+                                            }
                                         )
                                     )
                             )
                         }
                         NavigationBar(
-                            containerColor = MaterialTheme.colorScheme.surface.copy(
-                                alpha = if (atmosphere.isConceptTheme) 0.82f else 0.96f
-                            )
+                            containerColor = when {
+                                isGlass -> Color.White.copy(alpha = 0.10f)
+                                atmosphere.isConceptTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                            }
                         ) {
                             mainTabs.forEach { tab ->
                                 NavigationBarItem(
@@ -321,12 +341,14 @@ private fun ISmartPlayerAppRoot(
                 }
             }
         ) { innerPadding ->
-            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
                 if (showChrome && useNavigationRail) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface.copy(
-                            alpha = if (atmosphere.isConceptTheme) 0.80f else 0.96f
-                        )
+                        containerColor = when {
+                            isGlass -> Color.White.copy(alpha = 0.10f)
+                            atmosphere.isConceptTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
+                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                        }
                     ) {
                         mainTabs.forEach { tab ->
                             NavigationRailItem(
@@ -474,10 +496,6 @@ private fun ISmartPlayerAppRoot(
                     }
                 }
             }
-        }
-        // Living floating characters/motifs (swinging spider + web shots, Doom sigil + sparks, comets, etc.)
-        if (currentRoute != Routes.VIDEO_PLAYER) {
-            LivingThemeForegroundOverlay()
         }
         // Energy wave burst whenever switching themes
         ThemeSwitchWaveOverlay(

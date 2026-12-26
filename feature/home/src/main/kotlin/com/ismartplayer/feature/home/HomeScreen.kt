@@ -808,6 +808,7 @@ private fun QuickHubChip(label: String, icon: ImageVector, onClick: () -> Unit) 
     Surface(
         shape = chipShape,
         color = themeGlassSurface(selected = false),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = themeCardBorder(selected = false),
         modifier = Modifier.clip(chipShape).clickable(onClick = onClick)
     ) {
@@ -817,7 +818,7 @@ private fun QuickHubChip(label: String, icon: ImageVector, onClick: () -> Unit) 
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
         }
     }
 }

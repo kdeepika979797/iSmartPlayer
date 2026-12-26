@@ -131,6 +131,9 @@ fun MediaSearchBar(
     onToggleViewMode: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val atmosphere = LocalThemeAtmosphere.current
+    val isGlass = atmosphere.mode == AppThemeMode.LIQUID_GLASS
+    val searchShape = MaterialTheme.shapes.medium
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -162,26 +165,30 @@ fun MediaSearchBar(
                     IconButton(onClick = { onQueryChange("") }) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear search"
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = searchShape,
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surface,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                focusedContainerColor = themeGlassSurface(selected = false),
+                unfocusedContainerColor = themeGlassSurface(selected = false),
+                focusedBorderColor = if (isGlass) Color.White.copy(alpha = 0.80f) else MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = if (isGlass) Color.White.copy(alpha = 0.42f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
             ),
             modifier = Modifier.weight(1f)
         )
         if (isGridView != null && onToggleViewMode != null) {
             Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                shape = MaterialTheme.shapes.small,
+                color = themeGlassSurface(selected = false),
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = themeCardBorder(selected = false)
             ) {
                 IconButton(onClick = onToggleViewMode) {
                     Icon(
@@ -216,14 +223,16 @@ fun VideoGridCard(
     val resolution = Formatters.formatResolutionLabel(width, height)
     val cardShape = MaterialTheme.shapes.medium
 
+    val isGlass = LocalThemeAtmosphere.current.mode == AppThemeMode.LIQUID_GLASS
     Surface(
         modifier = modifier
             .clip(cardShape)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = cardShape,
         color = themeGlassSurface(selected = isSelected),
+        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         border = themeCardBorder(selected = isSelected),
-        tonalElevation = 1.dp
+        tonalElevation = if (isGlass) 0.dp else 1.dp
     ) {
         Column {
             Box(
@@ -393,7 +402,8 @@ fun VideoListRow(
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = rowShape,
         border = themeCardBorder(selected = isSelected),
-        color = themeGlassSurface(selected = isSelected)
+        color = themeGlassSurface(selected = isSelected),
+        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
     ) {
         Row(
             modifier = Modifier
@@ -750,6 +760,7 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val barShape = MaterialTheme.shapes.large
+    val isGlass = LocalThemeAtmosphere.current.mode == AppThemeMode.LIQUID_GLASS
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -758,8 +769,9 @@ fun MiniPlayerBar(
             .clickable(onClick = onClick),
         shape = barShape,
         color = themeGlassSurface(selected = false),
+        contentColor = MaterialTheme.colorScheme.onSurface,
         border = themeCardBorder(selected = false),
-        tonalElevation = 6.dp
+        tonalElevation = if (isGlass) 0.dp else 6.dp
     ) {
         Column {
             Row(
@@ -855,8 +867,10 @@ fun ThemeModePreviewCard(
         ),
         label = "themeCardScale"
     )
+    val isGlassCard = mode == AppThemeMode.LIQUID_GLASS
     val cardShape = if (mode.isConceptTheme) {
         when (mode) {
+            AppThemeMode.LIQUID_GLASS -> RoundedCornerShape(22.dp)
             AppThemeMode.LATVERIA_DOOM -> androidx.compose.foundation.shape.CutCornerShape(12.dp)
             AppThemeMode.SPIDER_VERSE -> androidx.compose.foundation.shape.CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp)
             AppThemeMode.BLADE_RUNNER -> androidx.compose.foundation.shape.CutCornerShape(topStart = 12.dp, bottomEnd = 12.dp, topEnd = 3.dp, bottomStart = 3.dp)
@@ -878,18 +892,25 @@ fun ThemeModePreviewCard(
             .clip(cardShape)
             .clickable(onClick = onClick),
         shape = cardShape,
-        color = mode.previewBg,
+        color = if (isGlassCard) Color(0xFF0E2036).copy(alpha = 0.85f) else mode.previewBg,
+        contentColor = mode.previewText,
         border = BorderStroke(
-            width = if (selected) 2.2.dp else 1.dp,
-            brush = if (selected || mode.isConceptTheme) {
-                Brush.linearGradient(
+            width = if (selected) 2.2.dp else if (isGlassCard) 1.2.dp else 1.dp,
+            brush = when {
+                isGlassCard -> Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = if (selected) 0.95f else 0.65f),
+                        cardAccent.primary.copy(alpha = if (selected) 0.95f else 0.50f),
+                        cardAccent.secondary.copy(alpha = if (selected) 0.95f else 0.50f)
+                    )
+                )
+                selected || mode.isConceptTheme -> Brush.linearGradient(
                     listOf(
                         cardAccent.primary.copy(alpha = if (selected) 1f else 0.55f),
                         cardAccent.secondary.copy(alpha = if (selected) 0.95f else 0.40f)
                     )
                 )
-            } else {
-                Brush.linearGradient(
+                else -> Brush.linearGradient(
                     listOf(
                         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                         MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -903,7 +924,7 @@ fun ThemeModePreviewCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(if (mode.isConceptTheme) 84.dp else 50.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(if (isGlassCard) 14.dp else 10.dp))
                     .background(mode.previewSurface)
             ) {
                 if (mode.isConceptTheme) {
@@ -933,20 +954,28 @@ fun ThemeModePreviewCard(
                         .fillMaxWidth()
                         .height(34.dp)
                         .align(Alignment.BottomCenter)
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, mode.previewBg.copy(alpha = 0.78f))))
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, mode.previewBg.copy(alpha = if (isGlassCard) 0.52f else 0.78f))
+                            )
+                        )
                 )
 
                 if (mode.vibeTag.isNotBlank() && mode.isConceptTheme) {
                     Surface(
-                        color = mode.previewBg.copy(alpha = 0.74f),
+                        color = if (isGlassCard) Color.White.copy(alpha = 0.18f) else mode.previewBg.copy(alpha = 0.74f),
+                        contentColor = cardAccent.primary,
                         shape = RoundedCornerShape(6.dp),
-                        border = BorderStroke(0.7.dp, cardAccent.primary.copy(alpha = 0.75f)),
+                        border = BorderStroke(
+                            0.7.dp,
+                            if (isGlassCard) Color.White.copy(alpha = 0.65f) else cardAccent.primary.copy(alpha = 0.75f)
+                        ),
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                     ) {
                         Text(
                             text = mode.vibeTag,
                             style = MaterialTheme.typography.labelSmall,
-                            color = cardAccent.primary,
+                            color = if (isGlassCard) Color.White else cardAccent.primary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)

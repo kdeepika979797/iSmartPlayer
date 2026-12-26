@@ -83,6 +83,27 @@ fun AnimatedCinemaBackdrop(
 fun themeCardBorder(selected: Boolean = false): BorderStroke {
     val atmosphere = LocalThemeAtmosphere.current
     return when {
+        atmosphere.mode == AppThemeMode.LIQUID_GLASS && selected -> BorderStroke(
+            width = 2.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.95f),
+                    atmosphere.auraPrimary,
+                    atmosphere.auraSecondary
+                )
+            )
+        )
+        atmosphere.mode == AppThemeMode.LIQUID_GLASS -> BorderStroke(
+            width = 1.15.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.58f),
+                    atmosphere.auraPrimary.copy(alpha = 0.34f),
+                    Color.White.copy(alpha = 0.16f),
+                    atmosphere.auraSecondary.copy(alpha = 0.46f)
+                )
+            )
+        )
         selected -> BorderStroke(
             width = 2.dp,
             brush = Brush.linearGradient(
@@ -109,10 +130,11 @@ fun themeCardBorder(selected: Boolean = false): BorderStroke {
 @Composable
 fun themeGlassSurface(selected: Boolean = false): Color {
     val atmosphere = LocalThemeAtmosphere.current
-    return if (selected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-    } else {
-        MaterialTheme.colorScheme.surface.copy(alpha = atmosphere.cardAlpha)
+    return when {
+        atmosphere.mode == AppThemeMode.LIQUID_GLASS && selected -> Color.White.copy(alpha = 0.24f)
+        atmosphere.mode == AppThemeMode.LIQUID_GLASS -> Color.White.copy(alpha = 0.11f)
+        selected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = atmosphere.cardAlpha)
     }
 }
 
@@ -128,18 +150,32 @@ fun LiveThemeHeroBanner(
     val atmosphere = LocalThemeAtmosphere.current
     val mode = atmosphere.mode
     val accent = atmosphere.accent
+    val isGlass = mode == AppThemeMode.LIQUID_GLASS
     val shape = MaterialTheme.shapes.large
 
     Surface(
         shape = shape,
-        color = mode.previewBg.copy(alpha = if (atmosphere.isConceptTheme) 0.84f else 0.72f),
+        color = when {
+            isGlass -> Color.White.copy(alpha = 0.12f)
+            atmosphere.isConceptTheme -> mode.previewBg.copy(alpha = 0.84f)
+            else -> mode.previewBg.copy(alpha = 0.72f)
+        },
+        contentColor = mode.previewText,
         border = BorderStroke(
             width = 1.2.dp,
             brush = Brush.horizontalGradient(
-                listOf(
-                    atmosphere.auraPrimary.copy(alpha = 0.72f),
-                    atmosphere.auraSecondary.copy(alpha = 0.58f)
-                )
+                if (isGlass) {
+                    listOf(
+                        Color.White.copy(alpha = 0.70f),
+                        atmosphere.auraPrimary.copy(alpha = 0.52f),
+                        atmosphere.auraSecondary.copy(alpha = 0.58f)
+                    )
+                } else {
+                    listOf(
+                        atmosphere.auraPrimary.copy(alpha = 0.72f),
+                        atmosphere.auraSecondary.copy(alpha = 0.58f)
+                    )
+                }
             )
         ),
         modifier = modifier
@@ -164,11 +200,19 @@ fun LiveThemeHeroBanner(
                     .fillMaxSize()
                     .background(
                         Brush.horizontalGradient(
-                            listOf(
-                                mode.previewBg.copy(alpha = 0.88f),
-                                mode.previewBg.copy(alpha = 0.45f),
-                                Color.Transparent
-                            )
+                            if (isGlass) {
+                                listOf(
+                                    Color.White.copy(alpha = 0.18f),
+                                    mode.previewBg.copy(alpha = 0.30f),
+                                    Color.Transparent
+                                )
+                            } else {
+                                listOf(
+                                    mode.previewBg.copy(alpha = 0.88f),
+                                    mode.previewBg.copy(alpha = 0.45f),
+                                    Color.Transparent
+                                )
+                            }
                         )
                     )
             )
@@ -181,8 +225,12 @@ fun LiveThemeHeroBanner(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = atmosphere.auraPrimary.copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, atmosphere.auraPrimary.copy(alpha = 0.65f))
+                    color = if (isGlass) Color.White.copy(alpha = 0.16f) else atmosphere.auraPrimary.copy(alpha = 0.22f),
+                    contentColor = atmosphere.auraPrimary,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isGlass) Color.White.copy(alpha = 0.55f) else atmosphere.auraPrimary.copy(alpha = 0.65f)
+                    )
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
@@ -217,15 +265,19 @@ fun LiveThemeHeroBanner(
                     Text(
                         text = if (atmosphere.isConceptTheme) atmosphere.sceneTagline else "Tap to activate living animated movie themes",
                         style = MaterialTheme.typography.labelSmall,
-                        color = mode.previewText.copy(alpha = 0.78f),
+                        color = mode.previewText.copy(alpha = 0.80f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = atmosphere.auraPrimary.copy(alpha = 0.22f),
-                    border = BorderStroke(0.8.dp, atmosphere.auraPrimary.copy(alpha = 0.7f))
+                    color = if (isGlass) Color.White.copy(alpha = 0.18f) else atmosphere.auraPrimary.copy(alpha = 0.22f),
+                    contentColor = mode.previewText,
+                    border = BorderStroke(
+                        0.8.dp,
+                        if (isGlass) Color.White.copy(alpha = 0.62f) else atmosphere.auraPrimary.copy(alpha = 0.7f)
+                    )
                 ) {
                     Text(
                         text = "Vibes",
