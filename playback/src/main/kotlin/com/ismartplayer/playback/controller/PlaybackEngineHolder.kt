@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -19,6 +20,8 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.extractor.metadata.id3.TextInformationFrame
+import androidx.media3.extractor.metadata.vorbis.VorbisComment
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -38,6 +41,10 @@ import com.ismartplayer.domain.usecase.GetResumePositionUseCase
 import com.ismartplayer.domain.usecase.SavePlaybackProgressUseCase
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
+import com.ismartplayer.playback.lyrics.LrclibClient
+import com.ismartplayer.playback.lyrics.LyricsLoader
+import com.ismartplayer.playback.lyrics.LyricsParser
+import com.ismartplayer.playback.lyrics.LyricsSource
 import com.ismartplayer.playback.model.PlaybackStats
 import com.ismartplayer.playback.model.PlaybackUiState
 import com.ismartplayer.playback.model.TrackOption
@@ -90,6 +97,8 @@ class PlaybackEngineHolder @Inject constructor(
     private var tickerJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var autoPlayCountdownJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lyricsLoadedForUri: String? = null
     private var pendingQueue: Pair<List<PlayableItem>, Int>? = null
     private var decoderRebuilder: ((Boolean) -> ExoPlayer)? = null
     private var activeAssScript: AssScript? = null
@@ -116,6 +125,7 @@ class PlaybackEngineHolder @Inject constructor(
                 attachAudioEffects(player)
                 updateDiagnostics(player)
                 detectExternalSubsForCurrent()
+                loadLyricsForCurrent(force = false)
             } else if (playbackState == Player.STATE_ENDED) {
                 persistCurrentProgress(force = true)
             }
@@ -127,9 +137,12 @@ class PlaybackEngineHolder @Inject constructor(
             val queue = _uiState.value.queue
             val item = queue.getOrNull(index)
             val prevState = _uiState.value
+            val isPlaylistReset = reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED
 
-            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+            if (!isPlaylistReset) {
                 activeAssScript = null
+                lyricsJob?.cancel()
+                lyricsLoadedForUri = null
             }
 
             _uiState.update {
@@ -140,13 +153,14 @@ class PlaybackEngineHolder @Inject constructor(
                     repeatStartMs = null,
                     repeatEndMs = null,
                     subtitleCues = emptyList(),
-                    styledAssCues = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) it.styledAssCues else emptyList(),
-                    hasRichAssOverlay = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) it.hasRichAssOverlay else false,
-                    activeExternalSubtitleUri = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
-                        it.activeExternalSubtitleUri
-                    } else {
-                        null
-                    }
+                    styledAssCues = if (isPlaylistReset) it.styledAssCues else emptyList(),
+                    hasRichAssOverlay = if (isPlaylistReset) it.hasRichAssOverlay else false,
+                    activeExternalSubtitleUri = if (isPlaylistReset) it.activeExternalSubtitleUri else null,
+                    lyrics = if (isPlaylistReset) it.lyrics else null,
+                    lyricsLoading = if (isPlaylistReset) it.lyricsLoading else false,
+                    lyricsError = if (isPlaylistReset) it.lyricsError else null,
+                    lyricsOffsetMs = if (isPlaylistReset) it.lyricsOffsetMs else 0L,
+                    activeLyricIndex = if (isPlaylistReset) it.activeLyricIndex else -1
                 )
             }
 
@@ -174,11 +188,47 @@ class PlaybackEngineHolder @Inject constructor(
                     }
                 }
                 detectExternalSubsForCurrent()
+                loadLyricsForCurrent(force = false)
             }
         }
 
         override fun onCues(cueGroup: CueGroup) {
             _uiState.update { it.copy(subtitleCues = cueGroup.cues) }
+        }
+
+        override fun onMetadata(metadata: Metadata) {
+            val st = _uiState.value
+            val current = st.currentItem ?: return
+            if (current.mediaType != MediaType.AUDIO && !st.audioOnlyMode) return
+            if (st.lyrics?.isSynced == true) return
+            for (i in 0 until metadata.length()) {
+                val entry = metadata.get(i)
+                val rawText = when (entry) {
+                    is VorbisComment -> {
+                        val k = entry.key.uppercase()
+                        if (k == "SYNCEDLYRICS" || k == "LYRICS" || k == "UNSYNCEDLYRICS" || k == "LYRIC") {
+                            entry.value
+                        } else null
+                    }
+                    is TextInformationFrame -> {
+                        val id = entry.id.uppercase()
+                        if (id == "USLT" || id == "LYRICS") entry.values.firstOrNull() else null
+                    }
+                    else -> null
+                } ?: continue
+                val parsed = LyricsParser.parse(rawText, LyricsSource.EMBEDDED, "Embedded (Stream)") ?: continue
+                if (parsed.isSynced || st.lyrics == null) {
+                    lyricsLoadedForUri = current.uri
+                    _uiState.update {
+                        it.copy(
+                            lyrics = parsed,
+                            lyricsError = null,
+                            activeLyricIndex = parsed.activeLineIndex(it.positionMs, it.lyricsOffsetMs)
+                        )
+                    }
+                    if (parsed.isSynced) return
+                }
+            }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -746,12 +796,155 @@ class PlaybackEngineHolder @Inject constructor(
     fun stopAndClear() {
         persistCurrentProgress(force = true)
         cancelAutoPlayCountdown()
+        lyricsJob?.cancel()
+        lyricsLoadedForUri = null
         activeAssScript = null
         _playerFlow.value?.stop()
         _playerFlow.value?.clearMediaItems()
         sleepTimerJob?.cancel()
         audioEffectsManager.setVolumeBoostPercent(100)
         _uiState.update { PlaybackUiState() }
+    }
+
+    fun loadLyricsForCurrent(force: Boolean = false) {
+        val st = _uiState.value
+        val item = st.currentItem ?: return
+        if (item.mediaType != MediaType.AUDIO && !st.audioOnlyMode && !force) return
+        if (!force && lyricsLoadedForUri == item.uri) return
+        val targetUri = item.uri
+        lyricsJob?.cancel()
+        _uiState.update { it.copy(lyricsLoading = true, lyricsError = null) }
+        lyricsJob = scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                LyricsLoader.loadOffline(context, targetUri, item.title)
+            }
+            if (_uiState.value.currentItem?.uri != targetUri) return@launch
+            lyricsLoadedForUri = targetUri
+            _uiState.update {
+                it.copy(
+                    lyrics = found,
+                    lyricsLoading = false,
+                    lyricsError = null,
+                    activeLyricIndex = found?.activeLineIndex(it.positionMs, it.lyricsOffsetMs) ?: -1
+                )
+            }
+        }
+    }
+
+    fun loadExternalLyricsUri(uri: Uri, displayName: String? = null) {
+        val targetUri = _uiState.value.currentItem?.uri
+        lyricsJob?.cancel()
+        _uiState.update { it.copy(lyricsLoading = true, lyricsError = null) }
+        lyricsJob = scope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                LyricsLoader.loadFromUri(context, uri, displayName)
+            }
+            if (parsed == null) {
+                _uiState.update {
+                    it.copy(
+                        lyricsLoading = false,
+                        lyricsError = "Could not read lyrics from the selected file (.lrc or .txt)."
+                    )
+                }
+            } else {
+                lyricsLoadedForUri = targetUri
+                _uiState.update {
+                    it.copy(
+                        lyrics = parsed,
+                        lyricsLoading = false,
+                        lyricsError = null,
+                        lyricsOffsetMs = 0L,
+                        activeLyricIndex = parsed.activeLineIndex(it.positionMs, 0L)
+                    )
+                }
+            }
+        }
+    }
+
+    fun fetchLyricsOnline() {
+        val item = _uiState.value.currentItem ?: return
+        val targetUri = item.uri
+        val (artist, album) = LyricsLoader.parseArtistAndAlbum(item.subtitle)
+        val durationMs = _uiState.value.durationMs.takeIf { it > 0L } ?: item.durationMs
+        lyricsJob?.cancel()
+        _uiState.update { it.copy(lyricsLoading = true, lyricsError = null) }
+        lyricsJob = scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    LrclibClient.fetchLyrics(
+                        title = item.title,
+                        artist = artist,
+                        album = album,
+                        durationMs = durationMs
+                    )
+                }
+            }
+            if (_uiState.value.currentItem?.uri != targetUri) return@launch
+            result.onSuccess { track ->
+                if (track != null) {
+                    withContext(Dispatchers.IO) {
+                        LyricsLoader.saveToCache(context, targetUri, track)
+                    }
+                    lyricsLoadedForUri = targetUri
+                    _uiState.update {
+                        it.copy(
+                            lyrics = track,
+                            lyricsLoading = false,
+                            lyricsError = null,
+                            lyricsOffsetMs = 0L,
+                            activeLyricIndex = track.activeLineIndex(it.positionMs, 0L)
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            lyricsLoading = false,
+                            lyricsError = "No matching lyrics found on LRCLIB for \"${item.title}\"."
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        lyricsLoading = false,
+                        lyricsError = "LRCLIB lookup failed: ${err.message ?: "Check internet connection"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun adjustLyricsOffset(deltaMs: Long) {
+        _uiState.update {
+            val next = (it.lyricsOffsetMs + deltaMs).coerceIn(-30_000L, 30_000L)
+            it.copy(
+                lyricsOffsetMs = next,
+                activeLyricIndex = it.lyrics?.activeLineIndex(it.positionMs, next) ?: -1
+            )
+        }
+    }
+
+    fun resetLyricsOffset() {
+        _uiState.update {
+            it.copy(
+                lyricsOffsetMs = 0L,
+                activeLyricIndex = it.lyrics?.activeLineIndex(it.positionMs, 0L) ?: -1
+            )
+        }
+    }
+
+    fun clearLyrics() {
+        lyricsJob?.cancel()
+        lyricsLoadedForUri = null
+        _uiState.update {
+            it.copy(
+                lyrics = null,
+                lyricsLoading = false,
+                lyricsError = null,
+                lyricsOffsetMs = 0L,
+                activeLyricIndex = -1
+            )
+        }
     }
 
     private fun startTicker() {
@@ -777,13 +970,15 @@ class PlaybackEngineHolder @Inject constructor(
                     } else {
                         emptyList()
                     }
+                    val activeLyric = st.lyrics?.activeLineIndex(pos, st.lyricsOffsetMs) ?: -1
 
                     _uiState.update {
                         it.copy(
                             positionMs = pos,
                             durationMs = dur,
                             bufferedPositionMs = buf,
-                            styledAssCues = assCues
+                            styledAssCues = assCues,
+                            activeLyricIndex = activeLyric
                         )
                     }
                     if (player.isPlaying) {
@@ -793,7 +988,7 @@ class PlaybackEngineHolder @Inject constructor(
                         }
                     }
                 }
-                val intervalMs = if (_uiState.value.hasAbRepeat || _uiState.value.hasRichAssOverlay) 120L else 400L
+                val intervalMs = if (_uiState.value.hasAbRepeat || _uiState.value.hasRichAssOverlay || _uiState.value.lyrics?.isSynced == true) 120L else 400L
                 delay(intervalMs)
             }
         }

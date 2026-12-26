@@ -1,7 +1,12 @@
 package com.ismartplayer.feature.music
 
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -59,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +91,8 @@ import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.designsystem.components.EmptyStateView
 import com.ismartplayer.core.designsystem.components.MediaSearchBar
 import com.ismartplayer.core.designsystem.components.PermissionBanner
+import com.ismartplayer.core.designsystem.theme.themeCardBorder
+import com.ismartplayer.core.designsystem.theme.themeGlassSurface
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.AlbumGroup
 import com.ismartplayer.domain.model.ArtistGroup
@@ -429,9 +438,31 @@ fun MusicPlayerScreen(
     onOpenSleepTimer: () -> Unit,
     viewModel: MusicViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val state by viewModel.engineHolder.uiState.collectAsStateWithLifecycle()
     val current = state.currentItem
     var showQueue by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+
+    val lyricsPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()
+            viewModel.engineHolder.loadExternalLyricsUri(uri, displayName)
+            showLyrics = true
+        }
+    }
+
+    LaunchedEffect(current?.uri) {
+        if (current != null) {
+            viewModel.engineHolder.loadLyricsForCurrent(force = false)
+        }
+    }
 
     Scaffold(
         containerColor = Color.Transparent,
@@ -443,6 +474,17 @@ fun MusicPlayerScreen(
                 },
                 title = { Text("Now Playing", style = MaterialTheme.typography.titleMedium) },
                 actions = {
+                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                        Icon(
+                            Icons.Rounded.Lyrics,
+                            "Lyrics",
+                            tint = if (showLyrics || state.lyrics != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                     IconButton(onClick = onOpenSleepTimer) { Icon(Icons.Rounded.Bedtime, "Sleep Timer") }
                     IconButton(onClick = onOpenEqualizer) { Icon(Icons.Rounded.Equalizer, "Equalizer") }
                     IconButton(onClick = { showQueue = true }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Queue") }
@@ -454,34 +496,68 @@ fun MusicPlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceEvenly
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
+            AnimatedContent(
+                targetState = showLyrics,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
                 modifier = Modifier
-                    .fillMaxWidth(0.84f)
-                    .aspectRatio(1f)
-                    .clip(MaterialTheme.shapes.extraLarge)
-                    .background(
-                        Brush.linearGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                                MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!current?.artworkUri.isNullOrBlank()) {
-                    AsyncImage(
-                        model = current?.artworkUri,
-                        contentDescription = current?.title,
-                        contentScale = ContentScale.Crop,
+                    .fillMaxWidth()
+                    .weight(1f),
+                label = "artworkLyricsSwitch"
+            ) { showingLyrics ->
+                if (showingLyrics) {
+                    LyricsPanel(
+                        lyrics = state.lyrics,
+                        activeLineIndex = state.activeLyricIndex,
+                        offsetMs = state.lyricsOffsetMs,
+                        isLoading = state.lyricsLoading,
+                        errorMessage = state.lyricsError,
+                        onSeekToMs = { viewModel.engineHolder.seekTo(it) },
+                        onPickFile = {
+                            lyricsPickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
+                        },
+                        onFetchOnline = viewModel.engineHolder::fetchLyricsOnline,
+                        onReloadOffline = { viewModel.engineHolder.loadLyricsForCurrent(force = true) },
+                        onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
+                        onResetOffset = viewModel.engineHolder::resetLyricsOffset,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(96.dp))
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.86f)
+                                .aspectRatio(1f)
+                                .clip(MaterialTheme.shapes.extraLarge)
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
+                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
+                                        )
+                                    )
+                                )
+                                .clickable { showLyrics = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (!current?.artworkUri.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = current?.artworkUri,
+                                    contentDescription = current?.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(96.dp))
+                            }
+                        }
+                    }
                 }
             }
 
@@ -501,6 +577,45 @@ fun MusicPlayerScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (!showLyrics && state.lyrics != null) {
+                    val previewLine = when {
+                        state.lyrics!!.isSynced && state.activeLyricIndex in state.lyrics!!.lines.indices ->
+                            state.lyrics!!.lines[state.activeLyricIndex].text.ifBlank { "♪  ♪  ♪" }
+                        state.lyrics!!.lines.isNotEmpty() ->
+                            state.lyrics!!.lines.firstOrNull { it.text.isNotBlank() }?.text ?: "Tap to view lyrics"
+                        else -> "Tap to view lyrics"
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = themeGlassSurface(selected = false),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        border = themeCardBorder(selected = false),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { showLyrics = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Lyrics,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = previewLine,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
 
             Column(modifier = Modifier.fillMaxWidth()) {
