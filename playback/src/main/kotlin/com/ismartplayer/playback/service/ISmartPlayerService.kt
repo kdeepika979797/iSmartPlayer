@@ -57,6 +57,32 @@ class ISmartPlayerService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val prefs = runBlocking { preferencesDataSource.preferences.first() }
+        val player = buildExoPlayer(preferSoftware = !prefs.hardwareDecodingEnabled)
+
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val sessionPendingIntent = launchIntent?.let {
+            PendingIntent.getActivity(
+                this,
+                0,
+                it,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val sessionBuilder = MediaSession.Builder(this, player)
+        sessionPendingIntent?.let { sessionBuilder.setSessionActivity(it) }
+        mediaSession = sessionBuilder.build()
+
+        engineHolder.registerDecoderRebuilder { preferSoftware ->
+            rebuildPlayer(preferSoftware)
+        }
+        engineHolder.attachPlayer(player, audioProcessor)
+    }
+
+    private fun buildExoPlayer(preferSoftware: Boolean): ExoPlayer {
+        val prefs = runBlocking { preferencesDataSource.preferences.first() }
 
         val renderersFactory = object : NextRenderersFactory(this@ISmartPlayerService) {
             override fun buildAudioSink(
@@ -71,12 +97,12 @@ class ISmartPlayerService : MediaSessionService() {
                     .build()
             }
         }.apply {
-            setEnableDecoderFallback(prefs.decoderFallbackEnabled)
+            setEnableDecoderFallback(prefs.decoderFallbackEnabled || preferSoftware)
             setExtensionRendererMode(
-                if (prefs.hardwareDecodingEnabled) {
-                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-                } else {
+                if (preferSoftware) {
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+                } else {
+                    DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
                 }
             )
         }
@@ -125,7 +151,10 @@ class ISmartPlayerService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        val player = ExoPlayer.Builder(this, renderersFactory)
+        audioProcessor.monoEnabled = prefs.monoAudioEnabled
+        audioProcessor.delayMs = prefs.defaultAudioDelayMs
+
+        return ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory))
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
@@ -133,27 +162,15 @@ class ISmartPlayerService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
+    }
 
-        audioProcessor.monoEnabled = prefs.monoAudioEnabled
-        audioProcessor.delayMs = prefs.defaultAudioDelayMs
-
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
-        }
-        val sessionPendingIntent = launchIntent?.let {
-            PendingIntent.getActivity(
-                this,
-                0,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-
-        val sessionBuilder = MediaSession.Builder(this, player)
-        sessionPendingIntent?.let { sessionBuilder.setSessionActivity(it) }
-        mediaSession = sessionBuilder.build()
-
-        engineHolder.attachPlayer(player, audioProcessor)
+    private fun rebuildPlayer(preferSoftware: Boolean): ExoPlayer {
+        val session = mediaSession ?: return buildExoPlayer(preferSoftware)
+        val oldPlayer = session.player
+        val newPlayer = buildExoPlayer(preferSoftware)
+        session.setPlayer(newPlayer)
+        oldPlayer.release()
+        return newPlayer
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -166,6 +183,7 @@ class ISmartPlayerService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        engineHolder.registerDecoderRebuilder(null)
         engineHolder.detachPlayer()
         audioEffectsManager.release()
         mediaSession?.run {

@@ -2,6 +2,7 @@ package com.ismartplayer.playback.audio
 
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
@@ -31,7 +32,9 @@ data class EqualizerSnapshot(
     val bassBoostSupported: Boolean = false,
     val bassBoostStrength: Int = 0,
     val virtualizerSupported: Boolean = false,
-    val virtualizerStrength: Int = 0
+    val virtualizerStrength: Int = 0,
+    val volumeBoostSupported: Boolean = false,
+    val volumeBoostPercent: Int = 100
 )
 
 @Singleton
@@ -39,7 +42,9 @@ class AudioEffectsManager @Inject constructor() {
     private var equalizer: Equalizer? = null
     private var bassBoost: BassBoost? = null
     private var virtualizer: Virtualizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
     private var currentSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+    private var currentBoostPercent: Int = 100
 
     private val _state = MutableStateFlow(EqualizerSnapshot())
     val state: StateFlow<EqualizerSnapshot> = _state.asStateFlow()
@@ -64,10 +69,12 @@ class AudioEffectsManager @Inject constructor() {
         val eq = runCatching { Equalizer(0, audioSessionId) }.getOrNull()
         val bass = runCatching { BassBoost(0, audioSessionId) }.getOrNull()
         val virt = runCatching { Virtualizer(0, audioSessionId) }.getOrNull()
+        val enhancer = runCatching { LoudnessEnhancer(audioSessionId) }.getOrNull()
 
         equalizer = eq
         bassBoost = bass
         virtualizer = virt
+        loudnessEnhancer = enhancer
 
         if (eq != null) {
             val range = eq.bandLevelRange
@@ -97,8 +104,34 @@ class AudioEffectsManager @Inject constructor() {
                 it.enabled = enabled && virtualizerStrength > 0
             }
         }
+        enhancer?.let {
+            val gainMb = ((currentBoostPercent - 100).coerceIn(0, 100)) * 15
+            runCatching {
+                it.setTargetGain(gainMb)
+                it.enabled = currentBoostPercent > 100
+            }
+        }
 
         publishState(enabled, presetName, bassStrength, virtualizerStrength)
+    }
+
+    @Synchronized
+    fun setVolumeBoostPercent(percent: Int): Boolean {
+        val clamped = percent.coerceIn(100, 200)
+        currentBoostPercent = clamped
+        val enhancer = loudnessEnhancer
+        if (enhancer != null) {
+            val gainMb = (clamped - 100) * 15 // up to +1500 mB (+15 dB)
+            runCatching {
+                enhancer.setTargetGain(gainMb)
+                enhancer.enabled = clamped > 100
+            }
+        }
+        _state.value = _state.value.copy(
+            volumeBoostSupported = enhancer != null,
+            volumeBoostPercent = clamped
+        )
+        return enhancer != null
     }
 
     @Synchronized
@@ -183,7 +216,9 @@ class AudioEffectsManager @Inject constructor() {
             bassBoostSupported = bassBoost?.strengthSupported == true,
             bassBoostStrength = bassStrength,
             virtualizerSupported = virtualizer?.strengthSupported == true,
-            virtualizerStrength = virtStrength
+            virtualizerStrength = virtStrength,
+            volumeBoostSupported = loudnessEnhancer != null,
+            volumeBoostPercent = currentBoostPercent
         )
     }
 
@@ -192,9 +227,11 @@ class AudioEffectsManager @Inject constructor() {
         runCatching { equalizer?.release() }
         runCatching { bassBoost?.release() }
         runCatching { virtualizer?.release() }
+        runCatching { loudnessEnhancer?.release() }
         equalizer = null
         bassBoost = null
         virtualizer = null
+        loudnessEnhancer = null
         currentSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 }

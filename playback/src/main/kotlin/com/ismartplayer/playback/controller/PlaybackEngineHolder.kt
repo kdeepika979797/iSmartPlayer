@@ -16,12 +16,15 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.MediaFormats
+import com.ismartplayer.core.common.media.StreamCredentialRegistry
 import com.ismartplayer.core.datastore.PreferencesDataSource
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.model.MediaType
@@ -35,11 +38,12 @@ import com.ismartplayer.domain.usecase.GetResumePositionUseCase
 import com.ismartplayer.domain.usecase.SavePlaybackProgressUseCase
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
-import com.ismartplayer.core.common.media.StreamCredentialRegistry
 import com.ismartplayer.playback.model.PlaybackStats
 import com.ismartplayer.playback.model.PlaybackUiState
 import com.ismartplayer.playback.model.TrackOption
 import com.ismartplayer.playback.service.ISmartPlayerService
+import com.ismartplayer.playback.subtitle.AssScript
+import com.ismartplayer.playback.subtitle.AssSubtitleParser
 import com.ismartplayer.playback.subtitle.SubtitleEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -53,13 +57,16 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.nio.charset.Charset
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
  * Process-local holder allowing Compose PlayerView and ViewModels to bind directly to the
- * active ExoPlayer managed by ISmartPlayerService (required for SurfaceView, track selection,
- * diagnostics, and real-time audio effects).
+ * active ExoPlayer managed by ISmartPlayerService (required for SurfaceView/TextureView,
+ * un-zoomed subtitle cue forwarding, A-B repeat, queue management, diagnostics, and audio effects).
  */
 @UnstableApi
 @Singleton
@@ -82,7 +89,10 @@ class PlaybackEngineHolder @Inject constructor(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var tickerJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var autoPlayCountdownJob: Job? = null
     private var pendingQueue: Pair<List<PlayableItem>, Int>? = null
+    private var decoderRebuilder: ((Boolean) -> ExoPlayer)? = null
+    private var activeAssScript: AssScript? = null
     private var lastSavedAtMs: Long = 0L
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
@@ -116,11 +126,22 @@ class PlaybackEngineHolder @Inject constructor(
             val index = player.currentMediaItemIndex
             val queue = _uiState.value.queue
             val item = queue.getOrNull(index)
+            val prevState = _uiState.value
+
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
+                activeAssScript = null
+            }
+
             _uiState.update {
                 it.copy(
                     currentIndex = index,
                     currentItem = item,
                     errorMessage = null,
+                    repeatStartMs = null,
+                    repeatEndMs = null,
+                    subtitleCues = emptyList(),
+                    styledAssCues = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) it.styledAssCues else emptyList(),
+                    hasRichAssOverlay = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) it.hasRichAssOverlay else false,
                     activeExternalSubtitleUri = if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED) {
                         it.activeExternalSubtitleUri
                     } else {
@@ -128,6 +149,22 @@ class PlaybackEngineHolder @Inject constructor(
                     }
                 )
             }
+
+            // Video auto-advance -> show 5s Up Next countdown instead of abrupt jump
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+                item != null &&
+                item.mediaType != MediaType.AUDIO &&
+                !prevState.audioOnlyMode &&
+                prevState.repeatMode != RepeatModeOption.ONE &&
+                queue.size > 1
+            ) {
+                player.pause()
+                player.seekTo(0L)
+                startAutoPlayCountdown()
+            } else {
+                cancelAutoPlayCountdown()
+            }
+
             if (item != null) {
                 scope.launch {
                     libraryStateRepository.recordHistory(item, player.currentPosition)
@@ -138,6 +175,10 @@ class PlaybackEngineHolder @Inject constructor(
                 }
                 detectExternalSubsForCurrent()
             }
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            _uiState.update { it.copy(subtitleCues = cueGroup.cues) }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
@@ -167,7 +208,7 @@ class PlaybackEngineHolder @Inject constructor(
                     "Server rejected playback request. Check URL or authentication credentials."
                 PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
                 PlaybackException.ERROR_CODE_DECODING_FAILED ->
-                    "Codec error: This device does not have a compatible hardware or software decoder for this stream."
+                    "Codec error: Hardware decoder failed for this stream. Try FFmpeg software decoding below."
                 PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ->
                     "Container format not supported by ExoPlayer native extractors."
                 else -> error.localizedMessage ?: "Playback failed (${error.errorCodeName})"
@@ -178,6 +219,10 @@ class PlaybackEngineHolder @Inject constructor(
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             _playerFlow.value?.let { attachAudioEffects(it) }
         }
+    }
+
+    fun registerDecoderRebuilder(rebuilder: ((Boolean) -> ExoPlayer)?) {
+        decoderRebuilder = rebuilder
     }
 
     fun ensureServiceStarted() {
@@ -210,6 +255,8 @@ class PlaybackEngineHolder @Inject constructor(
         persistCurrentProgress(force = true)
         tickerJob?.cancel()
         tickerJob = null
+        autoPlayCountdownJob?.cancel()
+        autoPlayCountdownJob = null
         _playerFlow.value?.removeListener(playerListener)
         _playerFlow.value = null
         audioProcessor = null
@@ -222,6 +269,7 @@ class PlaybackEngineHolder @Inject constructor(
 
     fun playQueue(items: List<PlayableItem>, startIndex: Int = 0) {
         if (items.isEmpty()) return
+        cancelAutoPlayCountdown()
         val safeIndex = startIndex.coerceIn(0, items.lastIndex)
         ensureServiceStarted()
         val player = _playerFlow.value
@@ -231,6 +279,28 @@ class PlaybackEngineHolder @Inject constructor(
         } else {
             loadQueueInternal(player, items, safeIndex)
         }
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val player = _playerFlow.value ?: return
+        val queue = _uiState.value.queue
+        if (index !in queue.indices) return
+        cancelAutoPlayCountdown()
+        player.seekTo(index, 0L)
+        player.play()
+    }
+
+    fun clearUpcomingQueue() {
+        val player = _playerFlow.value ?: return
+        val cur = player.currentMediaItemIndex
+        val currentQueue = _uiState.value.queue
+        val currentItem = currentQueue.getOrNull(cur) ?: return
+        val afterCount = player.mediaItemCount - (cur + 1)
+        if (afterCount > 0) {
+            player.removeMediaItems(cur + 1, player.mediaItemCount)
+        }
+        val kept = currentQueue.take(cur + 1)
+        _uiState.update { it.copy(queue = kept, currentIndex = cur, currentItem = currentItem) }
     }
 
     private fun loadQueueInternal(player: ExoPlayer, items: List<PlayableItem>, startIndex: Int) {
@@ -252,6 +322,7 @@ class PlaybackEngineHolder @Inject constructor(
                 prefs.defaultSpeed
             }
 
+            activeAssScript = null
             val mediaItems = items.map { it.toMedia3Item() }
             _uiState.update {
                 it.copy(
@@ -265,7 +336,14 @@ class PlaybackEngineHolder @Inject constructor(
                     monoAudio = prefs.monoAudioEnabled,
                     errorMessage = null,
                     isBuffering = true,
-                    audioOnlyMode = targetItem.mediaType == MediaType.AUDIO
+                    audioOnlyMode = targetItem.mediaType == MediaType.AUDIO,
+                    repeatStartMs = null,
+                    repeatEndMs = null,
+                    subtitleCues = emptyList(),
+                    styledAssCues = emptyList(),
+                    hasRichAssOverlay = false,
+                    autoPlayNextCountdownSec = null,
+                    isSoftwareFallbackActive = !prefs.hardwareDecodingEnabled
                 )
             }
             audioProcessor?.monoEnabled = prefs.monoAudioEnabled
@@ -280,24 +358,29 @@ class PlaybackEngineHolder @Inject constructor(
 
     fun togglePlayPause() {
         val player = _playerFlow.value ?: return
+        cancelAutoPlayCountdown()
         if (player.isPlaying) player.pause() else player.play()
     }
 
     fun play() {
+        cancelAutoPlayCountdown()
         _playerFlow.value?.play()
     }
 
     fun pause() {
+        cancelAutoPlayCountdown()
         _playerFlow.value?.pause()
     }
 
     fun next() {
         val player = _playerFlow.value ?: return
+        cancelAutoPlayCountdown()
         if (player.hasNextMediaItem()) player.seekToNextMediaItem()
     }
 
     fun previous() {
         val player = _playerFlow.value ?: return
+        cancelAutoPlayCountdown()
         if (player.currentPosition > 3000L) {
             player.seekTo(0L)
         } else if (player.hasPreviousMediaItem()) {
@@ -312,7 +395,8 @@ class PlaybackEngineHolder @Inject constructor(
         val max = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, max)
         player.seekTo(target)
-        _uiState.update { it.copy(positionMs = target) }
+        val assCues = activeAssScript?.activeCuesAt(target, _uiState.value.subtitleDelayMs).orEmpty()
+        _uiState.update { it.copy(positionMs = target, styledAssCues = assCues) }
     }
 
     fun seekRelative(deltaMs: Long) {
@@ -332,6 +416,64 @@ class PlaybackEngineHolder @Inject constructor(
         val clamped = speed.coerceIn(0.25f, 4.0f)
         _playerFlow.value?.setPlaybackSpeed(clamped)
         _uiState.update { it.copy(playbackSpeed = clamped) }
+    }
+
+    fun setVolumeBoostPercent(percent: Int): Boolean {
+        val clamped = percent.coerceIn(100, 200)
+        val supported = audioEffectsManager.setVolumeBoostPercent(clamped)
+        _uiState.update { it.copy(volumeBoostPercent = clamped, volumeBoostSupported = supported) }
+        return supported
+    }
+
+    // A-B Repeat Loop
+    fun setRepeatPointA(): Long {
+        val pos = _playerFlow.value?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        _uiState.update {
+            val end = it.repeatEndMs
+            it.copy(
+                repeatStartMs = pos,
+                repeatEndMs = if (end != null && end <= pos) null else end
+            )
+        }
+        return pos
+    }
+
+    fun setRepeatPointB(): Long? {
+        val pos = _playerFlow.value?.currentPosition?.coerceAtLeast(0L) ?: return null
+        val start = _uiState.value.repeatStartMs ?: 0L
+        if (pos <= start + 500L) return null
+        _uiState.update { it.copy(repeatStartMs = start, repeatEndMs = pos) }
+        return pos
+    }
+
+    fun clearAbRepeat() {
+        _uiState.update { it.copy(repeatStartMs = null, repeatEndMs = null) }
+    }
+
+    // Auto-Play Next Countdown
+    private fun startAutoPlayCountdown() {
+        cancelAutoPlayCountdown()
+        autoPlayCountdownJob = scope.launch {
+            for (sec in 5 downTo 1) {
+                _uiState.update { it.copy(autoPlayNextCountdownSec = sec) }
+                delay(1000L)
+            }
+            _uiState.update { it.copy(autoPlayNextCountdownSec = null) }
+            _playerFlow.value?.play()
+        }
+    }
+
+    fun playNextCountdownNow() {
+        cancelAutoPlayCountdown()
+        _playerFlow.value?.play()
+    }
+
+    fun cancelAutoPlayCountdown() {
+        autoPlayCountdownJob?.cancel()
+        autoPlayCountdownJob = null
+        if (_uiState.value.autoPlayNextCountdownSec != null) {
+            _uiState.update { it.copy(autoPlayNextCountdownSec = null) }
+        }
     }
 
     fun cycleRepeatMode() {
@@ -394,22 +536,38 @@ class PlaybackEngineHolder @Inject constructor(
     fun selectSubtitleTrack(option: TrackOption?) {
         val player = _playerFlow.value ?: return
         if (option == null) {
+            activeAssScript = null
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
-            _uiState.update { it.copy(subtitlesEnabled = false) }
+            _uiState.update {
+                it.copy(
+                    subtitlesEnabled = false,
+                    styledAssCues = emptyList(),
+                    hasRichAssOverlay = false,
+                    subtitleCues = emptyList()
+                )
+            }
             return
         }
         if (option.isExternal && option.externalUri != null) {
             attachExternalSubtitle(option.externalUri, option.label)
             return
         }
+        activeAssScript = null
         val group = player.currentTracks.groups.getOrNull(option.groupIndex) ?: return
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
             .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, option.trackIndex))
             .build()
-        _uiState.update { it.copy(subtitlesEnabled = true, activeExternalSubtitleUri = null) }
+        _uiState.update {
+            it.copy(
+                subtitlesEnabled = true,
+                activeExternalSubtitleUri = null,
+                styledAssCues = emptyList(),
+                hasRichAssOverlay = false
+            )
+        }
     }
 
     fun attachExternalSubtitle(uriString: String, label: String? = null) {
@@ -418,6 +576,43 @@ class PlaybackEngineHolder @Inject constructor(
         scope.launch {
             val prefs = preferencesDataSource.preferences.first()
             val delayMs = _uiState.value.subtitleDelayMs
+            val ext = Formatters.extensionOf(label ?: uriString).ifBlank { Formatters.extensionOf(uriString) }
+            val isAss = ext == "ass" || ext == "ssa"
+
+            // Parse rich ASS/SSA cues when available so colors, \an alignment, \pos, \b/\i/\u/\s render in Compose
+            val parsedAss = if (isAss) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val charset = runCatching { Charset.forName(prefs.subtitleEncoding) }.getOrDefault(Charsets.UTF_8)
+                        val uri = Uri.parse(uriString)
+                        val bytes = if (uri.scheme == "file" || uriString.startsWith("/")) {
+                            File(uri.path ?: uriString).readBytes()
+                        } else {
+                            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        }
+                        bytes?.let { AssSubtitleParser.parse(String(it, charset)) }
+                    }.getOrNull()
+                }
+            } else null
+
+            if (parsedAss != null && parsedAss.cues.isNotEmpty()) {
+                activeAssScript = parsedAss
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+                _uiState.update {
+                    it.copy(
+                        subtitlesEnabled = true,
+                        activeExternalSubtitleUri = uriString,
+                        hasRichAssOverlay = true,
+                        subtitleCues = emptyList(),
+                        styledAssCues = parsedAss.activeCuesAt(player.currentPosition, delayMs)
+                    )
+                }
+                return@launch
+            }
+
+            activeAssScript = null
             val prepared = runCatching {
                 SubtitleEngine.prepareSubtitleFile(context, uriString, prefs.subtitleEncoding, delayMs)
             }.getOrNull()
@@ -446,7 +641,9 @@ class PlaybackEngineHolder @Inject constructor(
             _uiState.update {
                 it.copy(
                     subtitlesEnabled = true,
-                    activeExternalSubtitleUri = uriString
+                    activeExternalSubtitleUri = uriString,
+                    hasRichAssOverlay = false,
+                    styledAssCues = emptyList()
                 )
             }
         }
@@ -454,9 +651,10 @@ class PlaybackEngineHolder @Inject constructor(
 
     fun setSubtitleDelayMs(delayMs: Long) {
         val clamped = delayMs.coerceIn(-15_000L, 15_000L)
-        _uiState.update { it.copy(subtitleDelayMs = clamped) }
+        val assCues = _playerFlow.value?.let { activeAssScript?.activeCuesAt(it.currentPosition, clamped) }.orEmpty()
+        _uiState.update { it.copy(subtitleDelayMs = clamped, styledAssCues = assCues) }
         val activeExt = _uiState.value.activeExternalSubtitleUri
-        if (!activeExt.isNullOrBlank()) {
+        if (activeAssScript == null && !activeExt.isNullOrBlank()) {
             attachExternalSubtitle(activeExt)
         }
     }
@@ -512,11 +710,47 @@ class PlaybackEngineHolder @Inject constructor(
         player.play()
     }
 
+    fun retryWithSoftwareDecoding() {
+        val rebuilder = decoderRebuilder ?: run {
+            retry()
+            return
+        }
+        val state = _uiState.value
+        val items = state.queue
+        if (items.isEmpty()) return
+        val idx = state.currentIndex.coerceIn(0, items.lastIndex)
+        val resumePos = (_playerFlow.value?.currentPosition ?: state.positionMs).coerceAtLeast(0L)
+        val speed = state.playbackSpeed
+
+        scope.launch {
+            preferencesDataSource.update { it.copy(hardwareDecodingEnabled = false) }
+            _uiState.update {
+                it.copy(
+                    errorMessage = null,
+                    isBuffering = true,
+                    isSoftwareFallbackActive = true
+                )
+            }
+            _playerFlow.value?.removeListener(playerListener)
+            val newPlayer = rebuilder(true)
+            _playerFlow.value = newPlayer
+            newPlayer.addListener(playerListener)
+            newPlayer.setMediaItems(items.map { it.toMedia3Item() }, idx, resumePos)
+            newPlayer.setPlaybackSpeed(speed)
+            newPlayer.prepare()
+            newPlayer.play()
+            startTicker()
+        }
+    }
+
     fun stopAndClear() {
         persistCurrentProgress(force = true)
+        cancelAutoPlayCountdown()
+        activeAssScript = null
         _playerFlow.value?.stop()
         _playerFlow.value?.clearMediaItems()
         sleepTimerJob?.cancel()
+        audioEffectsManager.setVolumeBoostPercent(100)
         _uiState.update { PlaybackUiState() }
     }
 
@@ -525,15 +759,31 @@ class PlaybackEngineHolder @Inject constructor(
         tickerJob = scope.launch {
             while (true) {
                 val player = _playerFlow.value
+                val st = _uiState.value
                 if (player != null && player.mediaItemCount > 0) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
                     val buf = player.bufferedPosition.coerceAtLeast(0L)
+
+                    // Enforce A-B Repeat loop
+                    val loopA = st.repeatStartMs
+                    val loopB = st.repeatEndMs
+                    if (player.isPlaying && loopA != null && loopB != null && loopB > loopA && pos >= loopB) {
+                        player.seekTo(loopA)
+                    }
+
+                    val assCues = if (st.hasRichAssOverlay && st.subtitlesEnabled) {
+                        activeAssScript?.activeCuesAt(pos, st.subtitleDelayMs).orEmpty()
+                    } else {
+                        emptyList()
+                    }
+
                     _uiState.update {
                         it.copy(
                             positionMs = pos,
                             durationMs = dur,
-                            bufferedPositionMs = buf
+                            bufferedPositionMs = buf,
+                            styledAssCues = assCues
                         )
                     }
                     if (player.isPlaying) {
@@ -543,7 +793,8 @@ class PlaybackEngineHolder @Inject constructor(
                         }
                     }
                 }
-                delay(500L)
+                val intervalMs = if (_uiState.value.hasAbRepeat || _uiState.value.hasRichAssOverlay) 120L else 400L
+                delay(intervalMs)
             }
         }
     }
@@ -585,6 +836,13 @@ class PlaybackEngineHolder @Inject constructor(
                 bassStrength = prefs.bassBoostStrength,
                 virtualizerStrength = prefs.virtualizerStrength
             )
+            val snap = audioEffectsManager.state.value
+            _uiState.update {
+                it.copy(
+                    volumeBoostSupported = snap.volumeBoostSupported,
+                    volumeBoostPercent = snap.volumeBoostPercent
+                )
+            }
         }
     }
 
@@ -646,7 +904,7 @@ class PlaybackEngineHolder @Inject constructor(
         val decoderName = player.videoDecoderCounters?.let {
             vf?.codecs ?: vf?.sampleMimeType ?: "—"
         } ?: "—"
-        val hwDecoder = vf != null && !decoderName.contains("sw", ignoreCase = true)
+        val hwDecoder = !_uiState.value.isSoftwareFallbackActive && vf != null && !decoderName.contains("sw", ignoreCase = true)
         _uiState.update {
             it.copy(
                 stats = PlaybackStats(
@@ -657,7 +915,7 @@ class PlaybackEngineHolder @Inject constructor(
                     videoBitrateBps = vf?.bitrate?.takeIf { b -> b > 0 } ?: 0,
                     audioBitrateBps = af?.bitrate?.takeIf { b -> b > 0 } ?: 0,
                     droppedFrames = player.videoDecoderCounters?.droppedBufferCount?.toLong() ?: 0L,
-                    decoderName = vf?.codecs ?: "MediaCodec",
+                    decoderName = if (_uiState.value.isSoftwareFallbackActive) "FFmpeg SW (${vf?.codecs ?: "soft"})" else (vf?.codecs ?: "MediaCodec"),
                     isHardwareDecoder = hwDecoder,
                     bufferedDurationMs = (player.bufferedPosition - player.currentPosition).coerceAtLeast(0L),
                     audioSampleRateHz = af?.sampleRate?.takeIf { r -> r > 0 } ?: 0,

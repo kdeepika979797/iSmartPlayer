@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -246,6 +247,22 @@ class NetworkViewModel @Inject constructor(
         )
     }
 
+    val pendingQualityDownload = MutableStateFlow<Pair<PlayableItem, List<com.ismartplayer.domain.model.StreamQualityOption>>?>(null)
+
+    fun dismissQualityPicker() {
+        pendingQualityDownload.value = null
+    }
+
+    fun enqueueSelectedQuality(item: PlayableItem, variantUrl: String?) {
+        pendingQualityDownload.value = null
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.enqueueDownload(item, variantUrl)) {
+                is AppResult.Success -> message.value = "Download started: ${item.title}"
+                is AppResult.Error -> message.value = res.message
+            }
+        }
+    }
+
     fun downloadStream(stream: NetworkStream) {
         networkRepository.resolveCredential(stream.credentialKey)?.let { (u, p) ->
             StreamCredentialRegistry.register(stream.url, u, p)
@@ -258,9 +275,11 @@ class NetworkViewModel @Inject constructor(
             mediaType = if (MediaFormats.isAudioFile(stream.url)) MediaType.AUDIO else MediaType.STREAM
         )
         viewModelScope.launch {
-            when (val res = mediaDownloadRepository.enqueueDownload(item)) {
-                is AppResult.Success -> message.value = "Download started: ${stream.title}"
-                is AppResult.Error -> message.value = res.message
+            val variants = mediaDownloadRepository.inspectStreamQualities(stream.url, item.mimeType)
+            if (variants.size > 1) {
+                pendingQualityDownload.value = item to variants
+            } else {
+                enqueueSelectedQuality(item, variants.firstOrNull()?.url)
             }
         }
     }
@@ -277,12 +296,7 @@ class NetworkViewModel @Inject constructor(
             mediaType = if (MediaFormats.isAudioFile(item.name)) MediaType.AUDIO else MediaType.VIDEO,
             mimeType = item.mimeType
         )
-        viewModelScope.launch {
-            when (val res = mediaDownloadRepository.enqueueDownload(playable)) {
-                is AppResult.Success -> message.value = "Download started: ${item.name}"
-                is AppResult.Error -> message.value = res.message
-            }
-        }
+        enqueueSelectedQuality(playable, null)
     }
 
     fun closeServerBrowser() {
@@ -316,6 +330,7 @@ fun NetworkScreen(
     val browsedItems by viewModel.browsedItems.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val msg by viewModel.message.collectAsStateWithLifecycle()
+    val pendingQuality by viewModel.pendingQualityDownload.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
 
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -579,6 +594,44 @@ fun NetworkScreen(
                 }) { Text("Save") }
             },
             dismissButton = { TextButton({ showAddServer = false }) { Text("Cancel") } }
+        )
+    }
+
+    pendingQuality?.let { (item, options) ->
+        AlertDialog(
+            onDismissRequest = viewModel::dismissQualityPicker,
+            title = { Text("Select Download Quality") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    options.forEach { opt ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { viewModel.enqueueSelectedQuality(item, opt.url) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(opt.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Icon(Icons.Rounded.Download, null, tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.enqueueSelectedQuality(item, options.firstOrNull()?.url) }) {
+                    Text("Best Quality")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = viewModel::dismissQualityPicker) { Text("Cancel") }
+            }
         )
     }
 }

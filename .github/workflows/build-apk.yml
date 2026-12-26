@@ -13,10 +13,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -29,7 +29,7 @@ jobs:
           "$SDKM" "platforms;android-36" "build-tools;35.0.0"
 
       - name: Cache Gradle packages
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Make gradlew executable
         run: chmod +x gradlew
@@ -70,15 +70,30 @@ jobs:
             echo "KEY_ALIAS=ismartplayer" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
             echo "SIGNING_MODE=ephemeral-ci" >> "$GITHUB_ENV"
+            {
+              echo "### Signing Note: Ephemeral CI Keystore"
+              echo "No persistent keystore secrets were detected, so this APK uses a temporary key."
+              echo "To enable seamless **in-place updates** without uninstalling first, generate your own keystore locally and set these 4 GitHub Secrets:"
+              echo "- \`RELEASE_KEYSTORE_BASE64\`"
+              echo "- \`RELEASE_STORE_PASSWORD\`"
+              echo "- \`RELEASE_KEY_ALIAS\`"
+              echo "- \`RELEASE_KEY_PASSWORD\`"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Run unit tests
+        env:
+          VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
       - name: Build Debug APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Build Signed Production Release APK
+        env:
+          VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Stage and verify APKs
@@ -99,14 +114,14 @@ jobs:
           sha256sum dist-apks/*.apk
 
       - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iSmartPlayer-debug-apk
           path: dist-apks/iSmartPlayer-v1.0.0-debug.apk
           if-no-files-found: error
 
       - name: Upload Production Release APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: iSmartPlayer-release-apk
           path: dist-apks/iSmartPlayer-v1.0.0-release.apk
@@ -118,7 +133,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v1.0.0-build.${{ github.run_number }}"
-          NOTES="iSmartPlayer Android APKs built from commit ${{ github.sha }} (signing mode: ${SIGNING_MODE}).
+          NOTES="iSmartPlayer Android APKs built from commit ${{ github.sha }} (versionCode: ${{ github.run_number }}, signing mode: ${SIGNING_MODE}).
           
           - **iSmartPlayer-v1.0.0-release.apk**: Production R8-minified, resource-shrunk, V1/V2/V3 signed APK (\`com.ismartplayer.video\`).
           - **iSmartPlayer-v1.0.0-debug.apk**: Debug APK (\`com.ismartplayer.video.debug\`), installable side-by-side.

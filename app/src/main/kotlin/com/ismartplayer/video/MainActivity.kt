@@ -6,6 +6,18 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,6 +62,7 @@ import com.ismartplayer.core.datastore.PreferencesDataSource
 import com.ismartplayer.core.datastore.SmartPlayerPreferences
 import com.ismartplayer.core.designsystem.components.MiniPlayerBar
 import com.ismartplayer.core.designsystem.theme.AccentPalette
+import com.ismartplayer.core.designsystem.theme.AnimatedCinemaBackdrop
 import com.ismartplayer.core.designsystem.theme.AppThemeMode
 import com.ismartplayer.core.designsystem.theme.ISmartPlayerTheme
 import com.ismartplayer.core.permissions.MediaPermissions
@@ -230,29 +244,55 @@ private fun ISmartPlayerAppRoot(
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            if (showChrome && !useNavigationRail) {
-                Column {
-                    if (showMiniPlayer) {
-                        MiniPlayerBar(
-                            title = playbackState.currentItem?.title.orEmpty(),
-                            subtitle = playbackState.currentItem?.subtitle.orEmpty().ifBlank { playbackState.currentItem?.mediaType?.name.orEmpty() },
-                            artworkModel = playbackState.currentItem?.artworkUri,
-                            isPlaying = playbackState.isPlaying,
-                            progressFraction = playbackState.progressFraction,
-                            onTogglePlayPause = engineHolder::togglePlayPause,
-                            onNext = engineHolder::next,
-                            onClose = engineHolder::stopAndClear,
-                            onClick = {
-                                val dest = if (playbackState.currentItem?.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
-                                navController.navigate(dest)
+    AnimatedCinemaBackdrop(enabled = currentRoute != Routes.VIDEO_PLAYER) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            bottomBar = {
+                AnimatedVisibility(
+                    visible = showChrome && !useNavigationRail,
+                    enter = slideInVertically { it } + fadeIn(tween(220)),
+                    exit = slideOutVertically { it } + fadeOut(tween(180))
+                ) {
+                    Column {
+                        AnimatedVisibility(
+                            visible = showMiniPlayer,
+                            enter = slideInVertically { it / 2 } + fadeIn(tween(220)),
+                            exit = slideOutVertically { it / 2 } + fadeOut(tween(180))
+                        ) {
+                            MiniPlayerBar(
+                                title = playbackState.currentItem?.title.orEmpty(),
+                                subtitle = playbackState.currentItem?.subtitle.orEmpty().ifBlank { playbackState.currentItem?.mediaType?.name.orEmpty() },
+                                artworkModel = playbackState.currentItem?.artworkUri,
+                                isPlaying = playbackState.isPlaying,
+                                progressFraction = playbackState.progressFraction,
+                                onTogglePlayPause = engineHolder::togglePlayPause,
+                                onNext = engineHolder::next,
+                                onClose = engineHolder::stopAndClear,
+                                onClick = {
+                                    val dest = if (playbackState.currentItem?.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
+                                    navController.navigate(dest)
+                                }
+                            )
+                        }
+                        NavigationBar {
+                            mainTabs.forEach { tab ->
+                                NavigationBarItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { selectTab(tab.route) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label) }
+                                )
                             }
-                        )
+                        }
                     }
-                    NavigationBar {
+                }
+            }
+        ) { innerPadding ->
+            Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                if (showChrome && useNavigationRail) {
+                    NavigationRail {
                         mainTabs.forEach { tab ->
-                            NavigationBarItem(
+                            NavigationRailItem(
                                 selected = currentRoute == tab.route,
                                 onClick = { selectTab(tab.route) },
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
@@ -261,24 +301,30 @@ private fun ISmartPlayerAppRoot(
                         }
                     }
                 }
-            }
-        }
-    ) { innerPadding ->
-        Row(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            if (showChrome && useNavigationRail) {
-                NavigationRail {
-                    mainTabs.forEach { tab ->
-                        NavigationRailItem(
-                            selected = currentRoute == tab.route,
-                            onClick = { selectTab(tab.route) },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label) }
-                        )
-                    }
-                }
-            }
-            Box(modifier = Modifier.weight(1f)) {
-                NavHost(navController = navController, startDestination = Routes.HOME) {
+                Box(modifier = Modifier.weight(1f)) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.HOME,
+                        enterTransition = {
+                            fadeIn(tween(240)) +
+                                slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { it / 14 } +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(240))
+                        },
+                        exitTransition = {
+                            fadeOut(tween(180)) +
+                                slideOutHorizontally(tween(200)) { -it / 16 }
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(220)) +
+                                slideInHorizontally(spring(stiffness = Spring.StiffnessMediumLow)) { -it / 16 } +
+                                scaleIn(initialScale = 0.97f, animationSpec = tween(220))
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(200)) +
+                                slideOutHorizontally(tween(220)) { it / 10 } +
+                                scaleOut(targetScale = 0.97f, animationSpec = tween(200))
+                        }
+                    ) {
                     composable(Routes.HOME) {
                         HomeScreen(
                             onPlayMedia = ::playAndOpen,
@@ -387,6 +433,7 @@ private fun ISmartPlayerAppRoot(
                         val encoded = entry.arguments?.getString("uri").orEmpty()
                         val decoded = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
                         VideoInfoScreen(mediaUri = decoded, onBack = { navController.popBackStack() })
+                    }
                     }
                 }
             }

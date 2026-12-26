@@ -41,6 +41,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -156,8 +157,14 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbar) },
-        topBar = { TopAppBar(title = { Text("Settings") }) }
+        topBar = {
+            TopAppBar(
+                title = { Text("Settings") },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+            )
+        }
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
@@ -289,6 +296,9 @@ fun SettingsScreen(
                         dynamicColorsEnabled = prefs.dynamicColorsEnabled,
                         onSelectMode = { mode -> viewModel.update { p -> p.copy(themeMode = mode.name) } },
                         onSelectAccent = { pal -> viewModel.update { p -> p.copy(accentPalette = pal.name) } },
+                        onSelectModeAndAccent = { mode, pal ->
+                            viewModel.update { p -> p.copy(themeMode = mode.name, accentPalette = pal.name, dynamicColorsEnabled = false) }
+                        },
                         onToggleDynamicColors = { enabled -> viewModel.update { p -> p.copy(dynamicColorsEnabled = enabled) } }
                     )
                 }

@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Refresh
@@ -258,6 +259,22 @@ class LibraryViewModel @Inject constructor(
 
     fun deleteSubtitleDownload(id: Long) {
         viewModelScope.launch { subtitleDownloadRepository.deleteSubtitleDownload(id) }
+    }
+
+    fun pauseMediaDownload(id: String) {
+        viewModelScope.launch {
+            mediaDownloadRepository.pauseDownload(id)
+            message.value = "Download paused"
+        }
+    }
+
+    fun resumeMediaDownload(id: String) {
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.resumeDownload(id)) {
+                is AppResult.Success -> message.value = "Resuming download…"
+                is AppResult.Error -> message.value = res.message
+            }
+        }
     }
 
     fun cancelMediaDownload(id: String) {
@@ -670,6 +687,7 @@ fun DownloadsScreen(
                     LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(mediaDownloads, key = { it.id }) { dl ->
                             val isActive = dl.status == DownloadStatus.QUEUED || dl.status == DownloadStatus.DOWNLOADING
+                            val isPaused = dl.status == DownloadStatus.PAUSED
                             val isCompleted = dl.status == DownloadStatus.COMPLETED && !dl.localUri.isNullOrBlank()
                             val playable = if (isCompleted) {
                                 PlayableItem(
@@ -697,6 +715,7 @@ fun DownloadsScreen(
                                             contentDescription = null,
                                             tint = when (dl.status) {
                                                 DownloadStatus.COMPLETED -> Color(0xFF22C55E)
+                                                DownloadStatus.PAUSED -> Color(0xFFF59E0B)
                                                 DownloadStatus.FAILED -> MaterialTheme.colorScheme.error
                                                 else -> MaterialTheme.colorScheme.primary
                                             },
@@ -705,12 +724,19 @@ fun DownloadsScreen(
                                         Spacer(Modifier.width(12.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(dl.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            val speedText = if (dl.speedBytesPerSec > 0L) " • ${Formatters.formatFileSize(dl.speedBytesPerSec)}/s" else ""
+                                            val etaText = dl.etaSeconds?.let { " • ${Formatters.formatDuration(it * 1000L)} left" }.orEmpty()
                                             val meta = when (dl.status) {
                                                 DownloadStatus.QUEUED -> "Queued…"
                                                 DownloadStatus.DOWNLOADING -> when {
-                                                    dl.totalSegments > 0 -> "Segment ${dl.completedSegments}/${dl.totalSegments} • ${Formatters.formatFileSize(dl.downloadedBytes)}"
-                                                    dl.totalBytes > 0L -> "${Formatters.formatFileSize(dl.downloadedBytes)} / ${Formatters.formatFileSize(dl.totalBytes)} (${dl.progressPercent ?: 0}%)"
-                                                    else -> "Downloading • ${Formatters.formatFileSize(dl.downloadedBytes)}"
+                                                    dl.totalSegments > 0 -> "Segment ${dl.completedSegments}/${dl.totalSegments} • ${Formatters.formatFileSize(dl.downloadedBytes)}$speedText$etaText"
+                                                    dl.totalBytes > 0L -> "${Formatters.formatFileSize(dl.downloadedBytes)} / ${Formatters.formatFileSize(dl.totalBytes)} (${dl.progressPercent ?: 0}%)$speedText$etaText"
+                                                    else -> "Downloading • ${Formatters.formatFileSize(dl.downloadedBytes)}$speedText"
+                                                }
+                                                DownloadStatus.PAUSED -> when {
+                                                    dl.totalSegments > 0 -> "Paused • Segment ${dl.completedSegments}/${dl.totalSegments}"
+                                                    dl.totalBytes > 0L -> "Paused • ${Formatters.formatFileSize(dl.downloadedBytes)} / ${Formatters.formatFileSize(dl.totalBytes)}"
+                                                    else -> "Paused • ${Formatters.formatFileSize(dl.downloadedBytes)}"
                                                 }
                                                 DownloadStatus.COMPLETED -> "Saved offline • ${Formatters.formatFileSize(dl.downloadedBytes)}"
                                                 DownloadStatus.CANCELLED -> "Cancelled"
@@ -725,8 +751,18 @@ fun DownloadsScreen(
                                             )
                                         }
                                         when {
-                                            isActive -> IconButton(onClick = { viewModel.cancelMediaDownload(dl.id) }) {
-                                                Icon(Icons.Rounded.Cancel, "Cancel download", tint = MaterialTheme.colorScheme.error)
+                                            isActive -> {
+                                                IconButton(onClick = { viewModel.pauseMediaDownload(dl.id) }) {
+                                                    Icon(Icons.Rounded.Pause, "Pause download", tint = MaterialTheme.colorScheme.primary)
+                                                }
+                                                IconButton(onClick = { viewModel.cancelMediaDownload(dl.id) }) {
+                                                    Icon(Icons.Rounded.Cancel, "Cancel download", tint = MaterialTheme.colorScheme.error)
+                                                }
+                                            }
+                                            isPaused -> {
+                                                IconButton(onClick = { viewModel.resumeMediaDownload(dl.id) }) {
+                                                    Icon(Icons.Rounded.PlayArrow, "Resume download", tint = MaterialTheme.colorScheme.primary)
+                                                }
                                             }
                                             isCompleted -> IconButton(onClick = { playable?.let { onPlayMedia(it, listOf(it)) } }) {
                                                 Icon(Icons.Rounded.PlayArrow, "Play offline", tint = MaterialTheme.colorScheme.primary)
@@ -741,11 +777,11 @@ fun DownloadsScreen(
                                             Icon(Icons.Rounded.Delete, "Delete download")
                                         }
                                     }
-                                    if (isActive) {
+                                    if (isActive || isPaused) {
                                         val frac = dl.progressFraction
                                         if (frac != null) {
                                             LinearProgressIndicator(progress = { frac }, modifier = Modifier.fillMaxWidth())
-                                        } else {
+                                        } else if (isActive) {
                                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                         }
                                     }

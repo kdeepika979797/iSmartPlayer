@@ -141,6 +141,7 @@ fun HomeScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -148,8 +149,8 @@ fun HomeScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(11.dp))
                                 .background(
                                     Brush.linearGradient(
                                         listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
@@ -160,7 +161,7 @@ fun HomeScreen(
                             Icon(
                                 Icons.Rounded.PlayArrow,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -175,7 +176,7 @@ fun HomeScreen(
                 },
                 actions = {
                     IconButton(onClick = { showThemeSheet = true }) {
-                        Icon(Icons.Rounded.Palette, contentDescription = "Themes")
+                        Icon(Icons.Rounded.Palette, contentDescription = "Themes", tint = MaterialTheme.colorScheme.primary)
                     }
                     IconButton(onClick = onOpenNetwork) {
                         Icon(Icons.Rounded.Stream, contentDescription = "Network Streams")
@@ -188,7 +189,7 @@ fun HomeScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
             )
         }
     ) { padding ->
@@ -782,6 +783,7 @@ fun HomeScreen(
                     dynamicColorsEnabled = state.dynamicColorsEnabled,
                     onSelectMode = { mode -> viewModel.setThemeMode(mode.name) },
                     onSelectAccent = { pal -> viewModel.setAccentPalette(pal.name) },
+                    onSelectModeAndAccent = { mode, pal -> viewModel.setThemeModeAndAccent(mode.name, pal.name) },
                     onToggleDynamicColors = viewModel::setDynamicColors
                 )
                 Spacer(Modifier.height(16.dp))

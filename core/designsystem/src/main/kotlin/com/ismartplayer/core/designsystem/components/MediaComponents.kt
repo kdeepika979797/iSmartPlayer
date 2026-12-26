@@ -1,6 +1,10 @@
 package com.ismartplayer.core.designsystem.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -58,11 +62,13 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -849,29 +855,73 @@ fun ThemeModePreviewCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val cardAccent = if (mode.isConceptTheme && mode.defaultAccent != null) mode.defaultAccent!! else accent
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected) 1.0f else 0.96f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "themeCardScale"
+    )
+    val glowAlpha by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected) 0.40f else if (mode.isConceptTheme) 0.16f else 0.0f,
+        animationSpec = androidx.compose.animation.core.tween(300),
+        label = "themeGlow"
+    )
+
     Surface(
         modifier = modifier
-            .width(114.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .width(if (mode.isConceptTheme) 142.dp else 114.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = mode.previewBg,
         border = BorderStroke(
             width = if (selected) 2.dp else 1.dp,
-            color = if (selected) accent.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+            color = if (selected) cardAccent.primary else mode.auraPrimary.copy(alpha = if (mode.isConceptTheme) 0.35f else 0.18f)
         )
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(mode.previewSurface)
+                    .height(if (mode.isConceptTheme) 64.dp else 50.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                mode.previewSurface,
+                                mode.auraPrimary.copy(alpha = glowAlpha.coerceAtLeast(0.06f)),
+                                mode.previewBg
+                            )
+                        )
+                    )
                     .padding(8.dp)
             ) {
+                if (mode.vibeTag.isNotBlank() && mode.isConceptTheme) {
+                    Surface(
+                        color = cardAccent.primary.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(6.dp),
+                        border = BorderStroke(0.5.dp, cardAccent.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.align(Alignment.TopStart)
+                    ) {
+                        Text(
+                            text = mode.vibeTag,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cardAccent.primary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
                 Row(
-                    modifier = Modifier.align(Alignment.CenterStart),
+                    modifier = Modifier.align(Alignment.BottomStart),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -879,13 +929,13 @@ fun ThemeModePreviewCard(
                         modifier = Modifier
                             .size(22.dp)
                             .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(accent.primary, accent.secondary))),
+                            .background(Brush.linearGradient(listOf(cardAccent.primary, cardAccent.secondary))),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = cardAccent.onPrimary,
                             modifier = Modifier.size(13.dp)
                         )
                     }
@@ -895,14 +945,14 @@ fun ThemeModePreviewCard(
                                 .width(42.dp)
                                 .height(5.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(mode.previewText.copy(alpha = 0.78f))
+                                .background(mode.previewText.copy(alpha = 0.80f))
                         )
                         Box(
                             modifier = Modifier
                                 .width(28.dp)
                                 .height(4.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(mode.previewText.copy(alpha = 0.35f))
+                                .background(cardAccent.primary.copy(alpha = 0.55f))
                         )
                     }
                 }
@@ -910,16 +960,16 @@ fun ThemeModePreviewCard(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .size(16.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
-                            .background(accent.primary),
+                            .background(cardAccent.primary),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected theme",
-                            tint = Color.White,
-                            modifier = Modifier.size(11.dp)
+                            tint = cardAccent.onPrimary,
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                 }
@@ -928,14 +978,15 @@ fun ThemeModePreviewCard(
                 Text(
                     text = mode.displayName,
                     style = MaterialTheme.typography.labelLarge,
-                    color = mode.previewText,
+                    color = if (selected) cardAccent.primary else mode.previewText,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = mode.description,
                     style = MaterialTheme.typography.labelSmall,
-                    color = mode.previewText.copy(alpha = 0.65f),
+                    color = mode.previewText.copy(alpha = 0.68f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -951,6 +1002,14 @@ fun AccentColorSwatch(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scale by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1.0f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+        ),
+        label = "swatchScale"
+    )
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
@@ -961,11 +1020,15 @@ fun AccentColorSwatch(
     ) {
         Box(
             modifier = Modifier
-                .size(44.dp)
+                .size(46.dp)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .clip(CircleShape)
                 .then(
                     if (selected) {
-                        Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                        Modifier.border(2.5.dp, palette.primary, CircleShape)
                     } else {
                         Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                     }
@@ -979,7 +1042,7 @@ fun AccentColorSwatch(
                 Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected accent",
-                    tint = Color.White,
+                    tint = palette.onPrimary,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -1002,14 +1065,43 @@ fun ThemeGalleryPicker(
     onSelectMode: (AppThemeMode) -> Unit,
     onSelectAccent: (AccentPalette) -> Unit,
     onToggleDynamicColors: (Boolean) -> Unit,
+    onSelectModeAndAccent: ((AppThemeMode, AccentPalette) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val activeAccent = runCatching { AccentPalette.valueOf(selectedAccentName) }
         .getOrDefault(AccentPalette.ELECTRIC_VIOLET)
+    val conceptModes = AppThemeMode.entries.filter { it.isConceptTheme }
+    val classicModes = AppThemeMode.entries.filterNot { it.isConceptTheme }
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Theme Mode",
+            text = "Cinema & Gen-Z Concept Themes",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary
+        )
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 2.dp)
+        ) {
+            items(conceptModes) { mode ->
+                ThemeModePreviewCard(
+                    mode = mode,
+                    accent = activeAccent,
+                    selected = selectedModeName == mode.name,
+                    onClick = {
+                        val paired = mode.defaultAccent
+                        if (paired != null && onSelectModeAndAccent != null) {
+                            onSelectModeAndAccent(mode, paired)
+                        } else {
+                            onSelectMode(mode)
+                            if (paired != null) onSelectAccent(paired)
+                        }
+                    }
+                )
+            }
+        }
+        Text(
+            text = "Classic Modes",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface
         )
@@ -1017,7 +1109,7 @@ fun ThemeGalleryPicker(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 2.dp)
         ) {
-            items(AppThemeMode.entries) { mode ->
+            items(classicModes) { mode ->
                 ThemeModePreviewCard(
                     mode = mode,
                     accent = activeAccent,
@@ -1027,7 +1119,7 @@ fun ThemeGalleryPicker(
             }
         }
         Text(
-            text = "Accent Color",
+            text = "Accent Mix & Match",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurface
         )

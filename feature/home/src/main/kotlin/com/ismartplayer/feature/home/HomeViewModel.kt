@@ -172,6 +172,12 @@ class HomeViewModel @Inject constructor(
         viewModelScope.launch { settingsRepository.update { it.copy(accentPalette = palette) } }
     }
 
+    fun setThemeModeAndAccent(mode: String, palette: String) {
+        viewModelScope.launch {
+            settingsRepository.update { it.copy(themeMode = mode, accentPalette = palette, dynamicColorsEnabled = false) }
+        }
+    }
+
     fun setDynamicColors(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.update { it.copy(dynamicColorsEnabled = enabled) } }
     }

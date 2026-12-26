@@ -6,6 +6,10 @@ import android.app.NotificationManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -34,6 +38,7 @@ import com.ismartplayer.domain.model.DownloadStatus
 import com.ismartplayer.domain.model.MediaDownloadItem
 import com.ismartplayer.domain.model.MediaType
 import com.ismartplayer.domain.model.PlayableItem
+import com.ismartplayer.domain.model.StreamQualityOption
 import com.ismartplayer.domain.repository.MediaDownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -43,7 +48,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -52,10 +58,11 @@ import okhttp3.Request
 import org.apache.commons.net.ftp.FTP
 import org.apache.commons.net.ftp.FTPClient
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import java.net.URI
+import java.nio.ByteBuffer
 import java.util.EnumSet
 import java.util.Locale
 import java.util.UUID
@@ -66,6 +73,11 @@ import javax.crypto.spec.SecretKeySpec
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
+
+private data class TransferMetrics(
+    val speedBytesPerSec: Long = 0L,
+    val etaSeconds: Long? = null
+)
 
 @Singleton
 class MediaDownloadRepositoryImpl @Inject constructor(
@@ -79,7 +91,12 @@ class MediaDownloadRepositoryImpl @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val pausedIds = ConcurrentHashMap.newKeySet<String>()
     private val hlsKeyCache = ConcurrentHashMap<String, ByteArray>()
+    private val transferMetrics = MutableStateFlow<Map<String, TransferMetrics>>(emptyMap())
+
+    private val stagingDir: File
+        get() = File(context.filesDir, "download_staging").apply { mkdirs() }
 
     init {
         ensureNotificationChannel()
@@ -88,10 +105,57 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         }
     }
 
-    override fun observeDownloads(): Flow<List<MediaDownloadItem>> =
-        downloadDao.observeDownloads().map { list -> list.map { it.toDomain() } }
+    override fun observeDownloads(): Flow<List<MediaDownloadItem>> = combine(
+        downloadDao.observeDownloads(),
+        transferMetrics
+    ) { list, metrics ->
+        list.map { entity ->
+            val m = metrics[entity.id]
+            entity.toDomain().copy(
+                speedBytesPerSec = m?.speedBytesPerSec ?: 0L,
+                etaSeconds = m?.etaSeconds
+            )
+        }
+    }
 
-    override suspend fun enqueueDownload(item: PlayableItem): AppResult<MediaDownloadItem> = withContext(ioDispatcher) {
+    override suspend fun inspectStreamQualities(url: String, mimeType: String?): List<StreamQualityOption> =
+        withContext(ioDispatcher) {
+            runCatching {
+                val rawUrl = url.trim()
+                val scheme = rawUrl.substringBefore("://", "").lowercase(Locale.ROOT)
+                if (scheme !in setOf("http", "https", "webdav", "webdavs")) return@runCatching emptyList()
+                val normalized = normalizeWebDav(rawUrl, scheme)
+                if (!MediaFormats.isHlsStreamUri(normalized, mimeType)) return@runCatching emptyList()
+
+                val creds = resolveCredentials(rawUrl, normalized)
+                val req = Request.Builder().url(normalized).get().header("User-Agent", USER_AGENT).apply {
+                    if (creds != null && creds.first.isNotBlank()) {
+                        header("Authorization", Credentials.basic(creds.first, creds.second))
+                    }
+                }.build()
+                okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@runCatching emptyList()
+                    val finalUrl = resp.request.url.toString()
+                    val bodyText = resp.body?.string().orEmpty()
+                    val parsed = HlsPlaylistParser.parse(bodyText, finalUrl)
+                    if (!parsed.isMaster) return@runCatching emptyList()
+                    parsed.variants.map { v ->
+                        StreamQualityOption(
+                            label = v.label,
+                            url = v.url,
+                            bandwidthBps = v.bandwidthBps,
+                            resolution = v.resolution,
+                            isAudioOnly = v.resolution.isBlank() && v.codecs.lowercase(Locale.ROOT).startsWith("mp4a")
+                        )
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    override suspend fun enqueueDownload(
+        item: PlayableItem,
+        selectedVariantUrl: String?
+    ): AppResult<MediaDownloadItem> = withContext(ioDispatcher) {
         runAppCatching {
             val rawUrl = item.uri.trim()
             require(MediaFormats.isRemoteStreamUri(rawUrl)) {
@@ -99,9 +163,6 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             }
             require(!MediaFormats.isRtspStreamUri(rawUrl)) {
                 "Live RTSP streams cannot be downloaded directly."
-            }
-            require(!MediaFormats.isDashStreamUri(rawUrl, item.mimeType)) {
-                "MPEG-DASH (.mpd) downloading is not yet supported. Direct HTTP/HTTPS, HLS VOD (.m3u8), SMB, and FTP streams can be downloaded."
             }
 
             val existing = downloadDao.getLatestBySourceUrl(rawUrl)
@@ -114,6 +175,9 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             val fileName = buildUniqueFileName(item.title, rawUrl, ext)
             val mimeType = resolveMimeType(ext, item.mimeType, isAudio)
             val id = UUID.randomUUID().toString()
+            if (!selectedVariantUrl.isNullOrBlank()) {
+                variantMetaFile(id).writeText(selectedVariantUrl, Charsets.UTF_8)
+            }
             val entity = MediaDownloadEntity(
                 id = id,
                 sourceUrl = rawUrl,
@@ -124,15 +188,53 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 status = DownloadStatus.QUEUED.name
             )
             downloadDao.upsert(entity)
-            startJob(entity)
+            startJob(entity, resuming = false)
             entity.toDomain()
+        }
+    }
+
+    override suspend fun pauseDownload(id: String) {
+        pausedIds.add(id)
+        activeJobs.remove(id)?.cancel()
+        withContext(ioDispatcher) {
+            val entity = downloadDao.getById(id) ?: return@withContext
+            if (entity.status in setOf(DownloadStatus.QUEUED.name, DownloadStatus.DOWNLOADING.name)) {
+                downloadDao.updateProgress(
+                    id = id,
+                    status = DownloadStatus.PAUSED.name,
+                    downloadedBytes = entity.downloadedBytes,
+                    totalBytes = entity.totalBytes,
+                    completedSegments = entity.completedSegments,
+                    totalSegments = entity.totalSegments,
+                    errorMessage = null
+                )
+            }
+            clearMetrics(id)
+            cancelNotification(id)
+        }
+    }
+
+    override suspend fun resumeDownload(id: String): AppResult<Unit> = withContext(ioDispatcher) {
+        runAppCatching {
+            val entity = downloadDao.getById(id) ?: error("Download entry not found.")
+            pausedIds.remove(id)
+            activeJobs.remove(id)?.cancel()
+            val updated = entity.copy(
+                status = DownloadStatus.QUEUED.name,
+                errorMessage = null,
+                updatedAt = System.currentTimeMillis()
+            )
+            downloadDao.upsert(updated)
+            startJob(updated, resuming = true)
         }
     }
 
     override suspend fun retryDownload(id: String): AppResult<Unit> = withContext(ioDispatcher) {
         runAppCatching {
             val entity = downloadDao.getById(id) ?: error("Download entry not found.")
+            pausedIds.remove(id)
             activeJobs.remove(id)?.cancel()
+            cleanupStagingFiles(id, keepVariantMeta = true)
             val reset = entity.copy(
                 status = DownloadStatus.QUEUED.name,
                 downloadedBytes = 0L,
@@ -145,13 +247,15 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 updatedAt = System.currentTimeMillis()
             )
             downloadDao.upsert(reset)
-            startJob(reset)
+            startJob(reset, resuming = false)
         }
     }
 
     override suspend fun cancelDownload(id: String) {
+        pausedIds.remove(id)
         activeJobs.remove(id)?.cancel()
         withContext(ioDispatcher) {
+            cleanupStagingFiles(id, keepVariantMeta = false)
             downloadDao.updateProgress(
                 id = id,
                 status = DownloadStatus.CANCELLED.name,
@@ -159,56 +263,61 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 totalBytes = -1L,
                 errorMessage = "Cancelled by user"
             )
+            clearMetrics(id)
             cancelNotification(id)
         }
     }
 
     override suspend fun removeDownload(id: String, deleteFile: Boolean) {
+        pausedIds.remove(id)
         activeJobs.remove(id)?.cancel()
         withContext(ioDispatcher) {
             val entity = downloadDao.getById(id)
+            cleanupStagingFiles(id, keepVariantMeta = false)
             if (deleteFile && entity != null) {
                 deleteStoredOutput(entity.localUri, entity.localFilePath)
             }
             downloadDao.deleteById(id)
+            clearMetrics(id)
             cancelNotification(id)
         }
     }
 
-    private fun startJob(entity: MediaDownloadEntity) {
+    private fun startJob(entity: MediaDownloadEntity, resuming: Boolean) {
         val job = scope.launch {
-            runDownload(entity)
+            runDownload(entity, resuming)
         }
         activeJobs[entity.id] = job
         job.invokeOnCompletion { activeJobs.remove(entity.id) }
     }
 
-    private suspend fun runDownload(entity: MediaDownloadEntity) {
+    private suspend fun runDownload(entity: MediaDownloadEntity, resuming: Boolean) {
         val isAudio = entity.mediaType == MediaType.AUDIO.name
         val scheme = entity.sourceUrl.substringBefore("://", "").lowercase(Locale.ROOT)
-        val normalizedUrl = when (scheme) {
-            "webdav" -> "http" + entity.sourceUrl.removePrefix("webdav")
-            "webdavs" -> "https" + entity.sourceUrl.removePrefix("webdavs")
-            else -> entity.sourceUrl
-        }
-        var target: OutputTarget? = null
+        val normalizedUrl = normalizeWebDav(entity.sourceUrl, scheme)
+        val partFile = partFileFor(entity.id)
+
         try {
             downloadDao.updateProgress(
                 id = entity.id,
                 status = DownloadStatus.DOWNLOADING.name,
-                downloadedBytes = 0L,
-                totalBytes = -1L
+                downloadedBytes = if (resuming) entity.downloadedBytes else 0L,
+                totalBytes = if (resuming) entity.totalBytes else -1L,
+                completedSegments = if (resuming) entity.completedSegments else 0,
+                totalSegments = if (resuming) entity.totalSegments else 0
             )
-            notifyProgress(entity.id, entity.title, "Starting download…", 0, 0, indeterminate = true)
+            notifyProgress(entity.id, entity.title, if (resuming) "Resuming download…" else "Starting download…", 0, 0, indeterminate = true)
 
             val creds = resolveCredentials(entity.sourceUrl, normalizedUrl)
             val result = when (scheme) {
-                "smb" -> downloadSmb(entity, normalizedUrl, creds, isAudio) { t -> target = t }
-                "ftp", "ftps" -> downloadFtp(entity, normalizedUrl, creds, isAudio) { t -> target = t }
-                else -> downloadHttpOrHls(entity, normalizedUrl, creds, isAudio) { t -> target = t }
+                "smb" -> downloadSmb(entity, normalizedUrl, creds, isAudio, partFile, resuming)
+                "ftp", "ftps" -> downloadFtp(entity, normalizedUrl, creds, isAudio, partFile)
+                else -> downloadHttpHlsOrDash(entity, normalizedUrl, creds, isAudio, partFile, resuming)
             }
 
-            result.finalize()
+            val saved = saveCompletedFile(result.sourceFile, result.fileName, result.mimeType, isAudio)
+            cleanupStagingFiles(entity.id, keepVariantMeta = false)
+            clearMetrics(entity.id)
             downloadDao.updateProgress(
                 id = entity.id,
                 status = DownloadStatus.COMPLETED.name,
@@ -216,50 +325,81 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 totalBytes = result.bytesWritten,
                 completedSegments = result.completedSegments,
                 totalSegments = result.totalSegments,
-                localUri = result.localUri,
-                localFilePath = result.localFilePath,
+                localUri = saved.first,
+                localFilePath = saved.second,
                 fileName = result.fileName,
                 mimeType = result.mimeType,
                 errorMessage = null
             )
             notifyFinished(entity.id, entity.title, "Saved ${Formatters.formatFileSize(result.bytesWritten)} for offline playback")
         } catch (_: CancellationException) {
-            target?.discard()
-            downloadDao.updateProgress(
-                id = entity.id,
-                status = DownloadStatus.CANCELLED.name,
-                downloadedBytes = 0L,
-                totalBytes = -1L,
-                errorMessage = "Cancelled by user"
-            )
+            clearMetrics(entity.id)
+            if (pausedIds.remove(entity.id)) {
+                val latest = downloadDao.getById(entity.id)
+                downloadDao.updateProgress(
+                    id = entity.id,
+                    status = DownloadStatus.PAUSED.name,
+                    downloadedBytes = latest?.downloadedBytes ?: partFile.takeIf { it.exists() }?.length() ?: 0L,
+                    totalBytes = latest?.totalBytes ?: -1L,
+                    completedSegments = latest?.completedSegments ?: 0,
+                    totalSegments = latest?.totalSegments ?: 0,
+                    errorMessage = null
+                )
+            } else {
+                cleanupStagingFiles(entity.id, keepVariantMeta = false)
+                downloadDao.updateProgress(
+                    id = entity.id,
+                    status = DownloadStatus.CANCELLED.name,
+                    downloadedBytes = 0L,
+                    totalBytes = -1L,
+                    errorMessage = "Cancelled by user"
+                )
+            }
             cancelNotification(entity.id)
         } catch (e: Exception) {
-            target?.discard()
+            clearMetrics(entity.id)
             val msg = e.message?.takeIf { it.isNotBlank() } ?: "Download failed"
             downloadDao.updateProgress(
                 id = entity.id,
                 status = DownloadStatus.FAILED.name,
-                downloadedBytes = 0L,
-                totalBytes = -1L,
+                downloadedBytes = partFile.takeIf { it.exists() }?.length() ?: 0L,
+                totalBytes = entity.totalBytes,
+                completedSegments = entity.completedSegments,
+                totalSegments = entity.totalSegments,
                 errorMessage = msg
             )
             notifyFinished(entity.id, entity.title, "Failed: $msg")
         }
     }
 
-    private suspend fun downloadHttpOrHls(
+    private suspend fun downloadHttpHlsOrDash(
         entity: MediaDownloadEntity,
         url: String,
         creds: Pair<String, String>?,
         isAudio: Boolean,
-        onTargetCreated: (OutputTarget) -> Unit
-    ): CompletedDownload {
+        partFile: File,
+        resuming: Boolean
+    ): StagedDownload {
+        val chosenVariantUrl = variantMetaFile(entity.id).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotBlank() }
+        val targetUrl = if (chosenVariantUrl != null && MediaFormats.isHlsStreamUri(url, entity.mimeType)) {
+            chosenVariantUrl
+        } else {
+            url
+        }
+
+        val existingBytes = if (resuming && partFile.exists()) partFile.length() else 0L
         val reqBuilder = Request.Builder()
-            .url(url)
+            .url(targetUrl)
             .get()
             .header("User-Agent", USER_AGENT)
         if (creds != null && creds.first.isNotBlank()) {
             reqBuilder.header("Authorization", Credentials.basic(creds.first, creds.second))
+        }
+        val canAttemptRange = existingBytes > 0L &&
+            !MediaFormats.isHlsStreamUri(targetUrl, entity.mimeType) &&
+            !MediaFormats.isDashStreamUri(targetUrl, entity.mimeType)
+        if (canAttemptRange) {
+            reqBuilder.header("Range", "bytes=$existingBytes-")
         }
 
         val response = okHttpClient.newCall(reqBuilder.build()).execute()
@@ -268,41 +408,59 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             val body = resp.body ?: throw IOException("Empty response body")
             val contentType = resp.header("Content-Type")
             val mimeLower = contentType?.lowercase(Locale.ROOT).orEmpty()
-            val isHlsCandidate = MediaFormats.isHlsStreamUri(url, contentType) ||
-                mimeLower.startsWith("text/plain") ||
-                mimeLower.contains("application/octet-stream") && url.contains("m3u8", ignoreCase = true)
-
             val finalUrl = resp.request.url.toString()
+
+            // Detect MPEG-DASH VOD
+            if (MediaFormats.isDashStreamUri(finalUrl, contentType)) {
+                val manifestText = body.string()
+                return downloadDashVod(entity, finalUrl, manifestText, creds, isAudio, partFile)
+            }
+
+            // Detect HLS VOD
+            val isHlsCandidate = MediaFormats.isHlsStreamUri(targetUrl, contentType) ||
+                mimeLower.startsWith("text/plain") ||
+                (mimeLower.contains("application/octet-stream") && targetUrl.contains("m3u8", ignoreCase = true))
             if (isHlsCandidate) {
-                val maxManifestPeek = body.source().request(8).let {
+                val looksLikeM3u = body.source().request(8).let {
                     val peek = body.source().buffer.clone().readUtf8(minOf(8L, body.source().buffer.size))
                     peek.trimStart().startsWith("#EXTM3U")
                 }
-                if (MediaFormats.isHlsStreamUri(finalUrl, contentType) || maxManifestPeek) {
+                if (MediaFormats.isHlsStreamUri(finalUrl, contentType) || looksLikeM3u) {
                     val manifestText = body.string()
-                    return downloadHlsVod(entity, finalUrl, manifestText, creds, isAudio, onTargetCreated)
+                    val startSegment = if (resuming) entity.completedSegments else 0
+                    return downloadHlsVod(entity, finalUrl, manifestText, creds, isAudio, partFile, startSegment)
                 }
             }
 
+            // Progressive HTTP file with real Range resume support
+            val isPartial = resp.code == 206 && existingBytes > 0L
             val dispName = parseContentDispositionFileName(resp.header("Content-Disposition"))
             val extFromMime = MediaFormats.extensionForMimeType(contentType)
             val chosenExt = when {
                 !dispName.isNullOrBlank() && Formatters.extensionOf(dispName).isNotBlank() -> Formatters.extensionOf(dispName)
-                Formatters.extensionOf(url).isNotBlank() && Formatters.extensionOf(url) !in setOf("m3u8", "php", "aspx") -> Formatters.extensionOf(url)
+                Formatters.extensionOf(targetUrl).isNotBlank() && Formatters.extensionOf(targetUrl) !in setOf("m3u8", "mpd", "php", "aspx") -> Formatters.extensionOf(targetUrl)
                 extFromMime.isNotBlank() -> extFromMime
                 isAudio -> "mp3"
                 else -> "mp4"
             }
             val finalFileName = dispName?.let { Formatters.sanitizeFileName(it) }
-                ?: buildUniqueFileName(entity.title, url, chosenExt)
+                ?: if (resuming && entity.fileName.isNotBlank()) entity.fileName else buildUniqueFileName(entity.title, targetUrl, chosenExt)
             val finalMime = resolveMimeType(chosenExt, contentType, isAudio)
-            val totalBytes = body.contentLength()
 
-            val target = createOutputTarget(finalFileName, finalMime, isAudio)
-            onTargetCreated(target)
-            var written = 0L
+            val contentRangeTotal = parseContentRangeTotal(resp.header("Content-Range"))
+            val totalBytes = when {
+                contentRangeTotal != null -> contentRangeTotal
+                isPartial && body.contentLength() > 0L -> existingBytes + body.contentLength()
+                body.contentLength() > 0L -> body.contentLength()
+                else -> -1L
+            }
+
+            var written = if (isPartial) existingBytes else 0L
+            var sampleBytes = written
+            var sampleTimeMs = System.currentTimeMillis()
             var lastNotifyMs = 0L
-            target.outputStream.use { out ->
+
+            FileOutputStream(partFile, isPartial).use { out ->
                 body.byteStream().use { input ->
                     val buffer = ByteArray(BUFFER_SIZE)
                     while (true) {
@@ -313,23 +471,18 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                         written += read
                         val now = System.currentTimeMillis()
                         if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS) {
+                            val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                            val speed = ((written - sampleBytes) * 1000L) / dt
+                            sampleBytes = written
+                            sampleTimeMs = now
                             lastNotifyMs = now
-                            updateProgressAndNotify(entity, written, totalBytes, 0, 0, finalFileName, finalMime)
+                            updateProgressAndNotify(entity, written, totalBytes, 0, 0, finalFileName, finalMime, speed)
                         }
                     }
                     out.flush()
                 }
             }
-            return CompletedDownload(
-                bytesWritten = written,
-                completedSegments = 0,
-                totalSegments = 0,
-                localUri = target.uriString,
-                localFilePath = target.filePath,
-                fileName = finalFileName,
-                mimeType = finalMime,
-                finalize = { target.commit() }
-            )
+            return StagedDownload(partFile, written, 0, 0, finalFileName, finalMime)
         }
     }
 
@@ -339,8 +492,9 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         initialText: String,
         creds: Pair<String, String>?,
         isAudio: Boolean,
-        onTargetCreated: (OutputTarget) -> Unit
-    ): CompletedDownload {
+        partFile: File,
+        startSegmentIndex: Int
+    ): StagedDownload {
         var mediaUrl = manifestUrl
         var parsed = HlsPlaylistParser.parse(initialText, mediaUrl)
         if (parsed.isMaster) {
@@ -363,25 +517,30 @@ class MediaDownloadRepositoryImpl @Inject constructor(
 
         val isFmp4 = parsed.initSegmentUrl != null
         val ext = if (isFmp4) (if (isAudio) "m4a" else "mp4") else "ts"
-        val finalFileName = buildUniqueFileName(entity.title, mediaUrl, ext)
+        val finalFileName = if (startSegmentIndex > 0 && entity.fileName.isNotBlank()) entity.fileName else buildUniqueFileName(entity.title, mediaUrl, ext)
         val finalMime = if (isFmp4) (if (isAudio) "audio/mp4" else "video/mp4") else "video/mp2t"
 
-        val target = createOutputTarget(finalFileName, finalMime, isAudio)
-        onTargetCreated(target)
-
         val totalSegments = parsed.segments.size
-        var written = 0L
+        val resumeIndex = startSegmentIndex.coerceIn(0, totalSegments)
+        val append = resumeIndex > 0 && partFile.exists()
+        var written = if (append) partFile.length() else 0L
+        var sampleBytes = written
+        var sampleTimeMs = System.currentTimeMillis()
         var lastNotifyMs = 0L
-        target.outputStream.use { out ->
-            parsed.initSegmentUrl?.let { initUrl ->
-                coroutineContext.ensureActive()
-                val initBytes = fetchBytes(initUrl, creds)
-                out.write(initBytes)
-                written += initBytes.size
+
+        FileOutputStream(partFile, append).use { out ->
+            if (!append) {
+                parsed.initSegmentUrl?.let { initUrl ->
+                    coroutineContext.ensureActive()
+                    val initBytes = fetchBytes(initUrl, creds)
+                    out.write(initBytes)
+                    written += initBytes.size
+                }
             }
 
-            parsed.segments.forEachIndexed { idx, seg ->
+            for (idx in resumeIndex until totalSegments) {
                 coroutineContext.ensureActive()
+                val seg = parsed.segments[idx]
                 val raw = fetchBytes(seg.url, creds)
                 val payload = if (seg.keyUrl != null) {
                     val key = hlsKeyCache.getOrPut(seg.keyUrl) { fetchBytes(seg.keyUrl, creds) }
@@ -395,23 +554,143 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 val doneCount = idx + 1
                 val now = System.currentTimeMillis()
                 if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneCount == totalSegments) {
+                    val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                    val speed = ((written - sampleBytes) * 1000L) / dt
+                    sampleBytes = written
+                    sampleTimeMs = now
                     lastNotifyMs = now
-                    updateProgressAndNotify(entity, written, -1L, doneCount, totalSegments, finalFileName, finalMime)
+                    updateProgressAndNotify(entity, written, -1L, doneCount, totalSegments, finalFileName, finalMime, speed)
                 }
             }
             out.flush()
         }
 
-        return CompletedDownload(
-            bytesWritten = written,
-            completedSegments = totalSegments,
-            totalSegments = totalSegments,
-            localUri = target.uriString,
-            localFilePath = target.filePath,
-            fileName = finalFileName,
-            mimeType = finalMime,
-            finalize = { target.commit() }
-        )
+        return StagedDownload(partFile, written, totalSegments, totalSegments, finalFileName, finalMime)
+    }
+
+    private suspend fun downloadDashVod(
+        entity: MediaDownloadEntity,
+        manifestUrl: String,
+        xmlText: String,
+        creds: Pair<String, String>?,
+        isAudio: Boolean,
+        partFile: File
+    ): StagedDownload {
+        val plan = DashManifestParser.parse(xmlText, manifestUrl)
+        if (plan.isLive) throw IOException("Live MPEG-DASH streams cannot be downloaded.")
+        if (plan.isDrmProtected) throw IOException("DRM-protected MPEG-DASH streams cannot be downloaded.")
+
+        val primary = if (isAudio) (plan.audioTrack ?: plan.videoTrack) else (plan.videoTrack ?: plan.audioTrack)
+            ?: throw IOException("No downloadable video or audio representations found in DASH manifest.")
+        val secondaryAudio = if (!isAudio && plan.videoTrack != null) plan.audioTrack else null
+
+        val totalSteps = primary.mediaUrls.size + (secondaryAudio?.mediaUrls?.size ?: 0)
+        var doneSteps = 0
+        var written = 0L
+        var sampleBytes = 0L
+        var sampleTimeMs = System.currentTimeMillis()
+        var lastNotifyMs = 0L
+
+        val ext = if (isAudio || primary.mimeType.startsWith("audio/")) "m4a" else "mp4"
+        val finalFileName = buildUniqueFileName(entity.title, manifestUrl, ext)
+        val finalMime = if (ext == "m4a") "audio/mp4" else "video/mp4"
+
+        suspend fun downloadTrack(track: DashTrackPlan, outFile: File) {
+            FileOutputStream(outFile, false).use { out ->
+                track.initUrl?.let { init ->
+                    coroutineContext.ensureActive()
+                    val initBytes = fetchBytes(init, creds)
+                    out.write(initBytes)
+                    written += initBytes.size
+                }
+                for (segUrl in track.mediaUrls) {
+                    coroutineContext.ensureActive()
+                    val bytes = fetchBytes(segUrl, creds)
+                    out.write(bytes)
+                    written += bytes.size
+                    doneSteps++
+                    val now = System.currentTimeMillis()
+                    if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneSteps == totalSteps) {
+                        val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                        val speed = ((written - sampleBytes) * 1000L) / dt
+                        sampleBytes = written
+                        sampleTimeMs = now
+                        lastNotifyMs = now
+                        updateProgressAndNotify(entity, written, -1L, doneSteps, totalSteps, finalFileName, finalMime, speed)
+                    }
+                }
+                out.flush()
+            }
+        }
+
+        val videoFile = if (secondaryAudio != null) File(stagingDir, "${entity.id}.video.part") else partFile
+        downloadTrack(primary, videoFile)
+
+        if (secondaryAudio != null) {
+            val audioFile = audioPartFileFor(entity.id)
+            downloadTrack(secondaryAudio, audioFile)
+            muxVideoAndAudio(videoFile, audioFile, partFile)
+            runCatching { videoFile.delete() }
+            runCatching { audioFile.delete() }
+            return StagedDownload(partFile, partFile.length(), totalSteps, totalSteps, finalFileName, finalMime)
+        }
+
+        return StagedDownload(partFile, written, totalSteps, totalSteps, finalFileName, finalMime)
+    }
+
+    private fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File) {
+        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val vExtractor = MediaExtractor()
+        val aExtractor = MediaExtractor()
+        try {
+            vExtractor.setDataSource(videoFile.absolutePath)
+            aExtractor.setDataSource(audioFile.absolutePath)
+
+            val vIdx = (0 until vExtractor.trackCount).firstOrNull {
+                vExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: throw IOException("DASH video track could not be extracted for muxing.")
+            val aIdx = (0 until aExtractor.trackCount).firstOrNull {
+                aExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }
+
+            vExtractor.selectTrack(vIdx)
+            val muxVTrack = muxer.addTrack(vExtractor.getTrackFormat(vIdx))
+            val muxATrack = if (aIdx != null) {
+                aExtractor.selectTrack(aIdx)
+                runCatching { muxer.addTrack(aExtractor.getTrackFormat(aIdx)) }.getOrNull()
+            } else null
+
+            muxer.start()
+            val buf = ByteBuffer.allocate(1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+
+            fun pump(extractor: MediaExtractor, targetTrack: Int) {
+                while (true) {
+                    val sampleSize = extractor.readSampleData(buf, 0)
+                    if (sampleSize < 0) break
+                    info.offset = 0
+                    info.size = sampleSize
+                    info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                    info.flags = extractor.sampleFlags
+                    muxer.writeSampleData(targetTrack, buf, info)
+                    extractor.advance()
+                }
+            }
+
+            pump(vExtractor, muxVTrack)
+            if (muxATrack != null) {
+                pump(aExtractor, muxATrack)
+            }
+            muxer.stop()
+        } catch (e: Exception) {
+            // If muxing fails due to codec incompatibility, keep video track cleanly rather than failing completely
+            if (outputFile.exists()) outputFile.delete()
+            throw IOException("Could not mux DASH video and audio tracks (${e.message ?: "unsupported codec"}).")
+        } finally {
+            runCatching { vExtractor.release() }
+            runCatching { aExtractor.release() }
+            runCatching { muxer.release() }
+        }
     }
 
     private suspend fun downloadSmb(
@@ -419,8 +698,9 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         smbUrl: String,
         creds: Pair<String, String>?,
         isAudio: Boolean,
-        onTargetCreated: (OutputTarget) -> Unit
-    ): CompletedDownload {
+        partFile: File,
+        resuming: Boolean
+    ): StagedDownload {
         val uri = URI(smbUrl)
         val host = uri.host ?: throw IOException("SMB host missing")
         val port = if (uri.port > 0) uri.port else 445
@@ -431,8 +711,9 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             throw IOException("Invalid SMB path: $smbUrl")
         }
         val ext = inferExtension(smbUrl, entity.mimeType, isAudio)
-        val finalFileName = buildUniqueFileName(entity.title, smbUrl, ext)
+        val finalFileName = if (resuming && entity.fileName.isNotBlank()) entity.fileName else buildUniqueFileName(entity.title, smbUrl, ext)
         val finalMime = resolveMimeType(ext, entity.mimeType, isAudio)
+        val startOffset = if (resuming && partFile.exists()) partFile.length() else 0L
 
         SMBClient().use { client ->
             client.connect(host, port).use { conn ->
@@ -452,11 +733,11 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                             null
                         ).use { file ->
                             val totalBytes = file.fileInformation.standardInformation.endOfFile
-                            val target = createOutputTarget(finalFileName, finalMime, isAudio)
-                            onTargetCreated(target)
-                            var offset = 0L
+                            var offset = startOffset.coerceIn(0L, totalBytes.coerceAtLeast(0L))
+                            var sampleBytes = offset
+                            var sampleTimeMs = System.currentTimeMillis()
                             var lastNotifyMs = 0L
-                            target.outputStream.use { out ->
+                            FileOutputStream(partFile, offset > 0L).use { out ->
                                 val buffer = ByteArray(BUFFER_SIZE)
                                 while (offset < totalBytes || totalBytes <= 0L) {
                                     coroutineContext.ensureActive()
@@ -466,22 +747,17 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                                     offset += read
                                     val now = System.currentTimeMillis()
                                     if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS) {
+                                        val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                                        val speed = ((offset - sampleBytes) * 1000L) / dt
+                                        sampleBytes = offset
+                                        sampleTimeMs = now
                                         lastNotifyMs = now
-                                        updateProgressAndNotify(entity, offset, totalBytes, 0, 0, finalFileName, finalMime)
+                                        updateProgressAndNotify(entity, offset, totalBytes, 0, 0, finalFileName, finalMime, speed)
                                     }
                                 }
                                 out.flush()
                             }
-                            return CompletedDownload(
-                                bytesWritten = offset,
-                                completedSegments = 0,
-                                totalSegments = 0,
-                                localUri = target.uriString,
-                                localFilePath = target.filePath,
-                                fileName = finalFileName,
-                                mimeType = finalMime,
-                                finalize = { target.commit() }
-                            )
+                            return StagedDownload(partFile, offset, 0, 0, finalFileName, finalMime)
                         }
                     }
                 }
@@ -494,8 +770,8 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         ftpUrl: String,
         creds: Pair<String, String>?,
         isAudio: Boolean,
-        onTargetCreated: (OutputTarget) -> Unit
-    ): CompletedDownload {
+        partFile: File
+    ): StagedDownload {
         val uri = URI(ftpUrl)
         val host = uri.host ?: throw IOException("FTP host missing")
         val port = if (uri.port > 0) uri.port else 21
@@ -517,11 +793,11 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             val totalBytes = runCatching { ftp.mlistFile(path)?.size ?: -1L }.getOrDefault(-1L)
             val input = ftp.retrieveFileStream(path)
                 ?: throw IOException("Unable to retrieve FTP file: $path")
-            val target = createOutputTarget(finalFileName, finalMime, isAudio)
-            onTargetCreated(target)
             var written = 0L
+            var sampleBytes = 0L
+            var sampleTimeMs = System.currentTimeMillis()
             var lastNotifyMs = 0L
-            target.outputStream.use { out ->
+            FileOutputStream(partFile, false).use { out ->
                 input.use { stream ->
                     val buffer = ByteArray(BUFFER_SIZE)
                     while (true) {
@@ -532,8 +808,12 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                         written += read
                         val now = System.currentTimeMillis()
                         if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS) {
+                            val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                            val speed = ((written - sampleBytes) * 1000L) / dt
+                            sampleBytes = written
+                            sampleTimeMs = now
                             lastNotifyMs = now
-                            updateProgressAndNotify(entity, written, totalBytes, 0, 0, finalFileName, finalMime)
+                            updateProgressAndNotify(entity, written, totalBytes, 0, 0, finalFileName, finalMime, speed)
                         }
                     }
                     out.flush()
@@ -542,16 +822,7 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             if (!ftp.completePendingCommand()) {
                 throw IOException("FTP transfer did not complete cleanly.")
             }
-            return CompletedDownload(
-                bytesWritten = written,
-                completedSegments = 0,
-                totalSegments = 0,
-                localUri = target.uriString,
-                localFilePath = target.filePath,
-                fileName = finalFileName,
-                mimeType = finalMime,
-                finalize = { target.commit() }
-            )
+            return StagedDownload(partFile, written, 0, 0, finalFileName, finalMime)
         } finally {
             runCatching {
                 if (ftp.isConnected) {
@@ -562,6 +833,53 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         }
     }
 
+    private fun saveCompletedFile(source: File, fileName: String, mimeType: String, isAudio: Boolean): Pair<String, String?> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val collection = if (isAudio) {
+                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            } else {
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            }
+            val relativePath = if (isAudio) {
+                "${Environment.DIRECTORY_MUSIC}/iSmartPlayer"
+            } else {
+                "${Environment.DIRECTORY_MOVIES}/iSmartPlayer"
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(collection, values)
+                ?: throw IOException("Unable to create MediaStore entry for $fileName")
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(source).use { input ->
+                        input.copyTo(out, BUFFER_SIZE)
+                    }
+                } ?: throw IOException("Unable to open output stream for $fileName")
+                val done = ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }
+                context.contentResolver.update(uri, done, null, null)
+                return uri.toString() to null
+            } catch (e: Exception) {
+                runCatching { context.contentResolver.delete(uri, null, null) }
+                throw e
+            }
+        } else {
+            val dirType = if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
+            val dir = File(context.getExternalFilesDir(dirType) ?: context.filesDir, "iSmartPlayer").apply { mkdirs() }
+            val dest = File(dir, fileName)
+            if (dest.exists()) dest.delete()
+            if (!source.renameTo(dest)) {
+                source.copyTo(dest, overwrite = true)
+            }
+            return Uri.fromFile(dest).toString() to dest.absolutePath
+        }
+    }
+
     private fun fetchText(url: String, creds: Pair<String, String>?): String {
         val req = Request.Builder().url(url).get().header("User-Agent", USER_AGENT).apply {
             if (creds != null && creds.first.isNotBlank()) {
@@ -569,7 +887,7 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             }
         }.build()
         return okHttpClient.newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "HTTP ${resp.code} fetching HLS playlist" }
+            check(resp.isSuccessful) { "HTTP ${resp.code} fetching manifest" }
             resp.body?.string().orEmpty()
         }
     }
@@ -599,69 +917,25 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         return saved?.credentialKey?.let { credentialStore.getCredential(it) }
     }
 
-    private fun createOutputTarget(fileName: String, mimeType: String, isAudio: Boolean): OutputTarget {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val collection = if (isAudio) {
-                MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            } else {
-                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            }
-            val relativePath = if (isAudio) {
-                "${Environment.DIRECTORY_MUSIC}/iSmartPlayer"
-            } else {
-                "${Environment.DIRECTORY_MOVIES}/iSmartPlayer"
-            }
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, relativePath)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = context.contentResolver.insert(collection, values)
-                ?: throw IOException("Unable to create MediaStore entry for $fileName")
-            val stream = context.contentResolver.openOutputStream(uri)
-                ?: run {
-                    context.contentResolver.delete(uri, null, null)
-                    throw IOException("Unable to open output stream for $fileName")
-                }
-            return object : OutputTarget {
-                override val outputStream: OutputStream = stream
-                override val uriString: String = uri.toString()
-                override val filePath: String? = null
-                override fun commit() {
-                    val done = ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    }
-                    context.contentResolver.update(uri, done, null, null)
-                }
-                override fun discard() {
-                    runCatching { stream.close() }
-                    runCatching { context.contentResolver.delete(uri, null, null) }
-                }
-            }
-        } else {
-            val dirType = if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES
-            val dir = File(context.getExternalFilesDir(dirType) ?: context.filesDir, "iSmartPlayer").apply { mkdirs() }
-            val finalFile = File(dir, fileName)
-            val partFile = File(dir, "$fileName.part")
-            val stream = FileOutputStream(partFile)
-            return object : OutputTarget {
-                override val outputStream: OutputStream = stream
-                override val uriString: String = Uri.fromFile(finalFile).toString()
-                override val filePath: String = finalFile.absolutePath
-                override fun commit() {
-                    if (finalFile.exists()) finalFile.delete()
-                    if (!partFile.renameTo(finalFile)) {
-                        partFile.copyTo(finalFile, overwrite = true)
-                        partFile.delete()
-                    }
-                }
-                override fun discard() {
-                    runCatching { stream.close() }
-                    runCatching { partFile.delete() }
-                }
-            }
-        }
+    private fun normalizeWebDav(rawUrl: String, scheme: String): String = when (scheme) {
+        "webdav" -> "http" + rawUrl.removePrefix("webdav")
+        "webdavs" -> "https" + rawUrl.removePrefix("webdavs")
+        else -> rawUrl
+    }
+
+    private fun partFileFor(id: String) = File(stagingDir, "$id.part")
+    private fun audioPartFileFor(id: String) = File(stagingDir, "$id.audio.part")
+    private fun variantMetaFile(id: String) = File(stagingDir, "$id.variant")
+
+    private fun cleanupStagingFiles(id: String, keepVariantMeta: Boolean) {
+        runCatching { partFileFor(id).delete() }
+        runCatching { File(stagingDir, "$id.video.part").delete() }
+        runCatching { audioPartFileFor(id).delete() }
+        if (!keepVariantMeta) runCatching { variantMetaFile(id).delete() }
+    }
+
+    private fun clearMetrics(id: String) {
+        transferMetrics.value = transferMetrics.value - id
     }
 
     private fun deleteStoredOutput(localUri: String?, localFilePath: String?) {
@@ -687,8 +961,21 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         completedSegments: Int,
         totalSegments: Int,
         fileName: String,
-        mimeType: String
+        mimeType: String,
+        speedBytesPerSec: Long
     ) {
+        val safeSpeed = speedBytesPerSec.coerceAtLeast(0L)
+        val etaSec = when {
+            safeSpeed > 0L && totalBytes > downloadedBytes -> (totalBytes - downloadedBytes) / safeSpeed
+            safeSpeed > 0L && totalSegments > completedSegments && completedSegments > 0 -> {
+                val avgSeg = downloadedBytes / completedSegments
+                val remBytes = (totalSegments - completedSegments) * avgSeg
+                remBytes / safeSpeed
+            }
+            else -> null
+        }
+        transferMetrics.value = transferMetrics.value + (entity.id to TransferMetrics(safeSpeed, etaSec))
+
         downloadDao.updateProgress(
             id = entity.id,
             status = DownloadStatus.DOWNLOADING.name,
@@ -699,10 +986,12 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             fileName = fileName,
             mimeType = mimeType
         )
+        val speedLabel = if (safeSpeed > 0L) " • ${Formatters.formatFileSize(safeSpeed)}/s" else ""
+        val etaLabel = etaSec?.let { " • ${Formatters.formatDuration(it * 1000L)} left" }.orEmpty()
         val text = when {
-            totalSegments > 0 -> "Segment $completedSegments/$totalSegments • ${Formatters.formatFileSize(downloadedBytes)}"
-            totalBytes > 0L -> "${Formatters.formatFileSize(downloadedBytes)} / ${Formatters.formatFileSize(totalBytes)}"
-            else -> Formatters.formatFileSize(downloadedBytes)
+            totalSegments > 0 -> "Segment $completedSegments/$totalSegments • ${Formatters.formatFileSize(downloadedBytes)}$speedLabel$etaLabel"
+            totalBytes > 0L -> "${Formatters.formatFileSize(downloadedBytes)} / ${Formatters.formatFileSize(totalBytes)}$speedLabel$etaLabel"
+            else -> "${Formatters.formatFileSize(downloadedBytes)}$speedLabel"
         }
         val (progress, max, indeterminate) = when {
             totalSegments > 0 -> Triple(completedSegments, totalSegments, false)
@@ -712,9 +1001,16 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         notifyProgress(entity.id, entity.title, text, progress, max, indeterminate)
     }
 
+    private fun parseContentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        val totalPart = header.substringAfter('/', "").trim()
+        return if (totalPart == "*") null else totalPart.toLongOrNull()
+    }
+
     private fun inferExtension(url: String, mimeType: String?, isAudio: Boolean): String {
         val extFromUrl = Formatters.extensionOf(url)
         if (extFromUrl == "m3u8") return "ts"
+        if (extFromUrl == "mpd") return if (isAudio) "m4a" else "mp4"
         if (extFromUrl.isNotBlank() && extFromUrl in (MediaFormats.VIDEO_EXTENSIONS + MediaFormats.AUDIO_EXTENSIONS)) {
             return extFromUrl
         }
@@ -811,29 +1107,19 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         runCatching { NotificationManagerCompat.from(context).cancel(id.hashCode()) }
     }
 
-    private interface OutputTarget {
-        val outputStream: OutputStream
-        val uriString: String
-        val filePath: String?
-        fun commit()
-        fun discard()
-    }
-
-    private data class CompletedDownload(
+    private data class StagedDownload(
+        val sourceFile: File,
         val bytesWritten: Long,
         val completedSegments: Int,
         val totalSegments: Int,
-        val localUri: String,
-        val localFilePath: String?,
         val fileName: String,
-        val mimeType: String,
-        val finalize: () -> Unit
+        val mimeType: String
     )
 
     companion object {
         private const val CHANNEL_ID = "ismartplayer_downloads"
         private const val USER_AGENT = "iSmartPlayer/1.0 (Android)"
-        private const val BUFFER_SIZE = 64 * 1024
-        private const val PROGRESS_INTERVAL_MS = 400L
+        private const val BUFFER_SIZE = 32 * 1024
+        private const val PROGRESS_INTERVAL_MS = 500L
     }
 }

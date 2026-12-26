@@ -8,6 +8,7 @@ import com.ismartplayer.core.datastore.SmartPlayerPreferences
 import com.ismartplayer.domain.model.Bookmark
 import com.ismartplayer.domain.model.DownloadStatus
 import com.ismartplayer.domain.model.MediaDownloadItem
+import com.ismartplayer.domain.model.StreamQualityOption
 import com.ismartplayer.domain.model.SubtitleSearchResult
 import com.ismartplayer.domain.repository.LibraryStateRepository
 import com.ismartplayer.domain.repository.MediaDownloadRepository
@@ -68,6 +69,9 @@ class VideoPlayerViewModel @Inject constructor(
     private val _downloadFeedback = MutableStateFlow<String?>(null)
     val downloadFeedback: StateFlow<String?> = _downloadFeedback.asStateFlow()
 
+    private val _qualityOptions = MutableStateFlow<List<StreamQualityOption>>(emptyList())
+    val qualityOptions: StateFlow<List<StreamQualityOption>> = _qualityOptions.asStateFlow()
+
     private val _subtitleSearch = MutableStateFlow(
         SubtitleSearchUiState(hasApiKey = subtitleDownloadRepository.hasApiKey())
     )
@@ -94,14 +98,49 @@ class VideoPlayerViewModel @Inject constructor(
         _downloadFeedback.value = null
     }
 
+    fun dismissQualityPicker() {
+        _qualityOptions.value = emptyList()
+    }
+
     fun startCurrentStreamDownload() {
         val current = engineHolder.uiState.value.currentItem ?: return
         viewModelScope.launch {
-            when (val res = mediaDownloadRepository.enqueueDownload(current)) {
+            val variants = mediaDownloadRepository.inspectStreamQualities(current.uri, current.mimeType)
+            if (variants.size > 1) {
+                _qualityOptions.value = variants
+            } else {
+                enqueueWithVariant(variants.firstOrNull()?.url)
+            }
+        }
+    }
+
+    fun enqueueWithVariant(variantUrl: String?) {
+        val current = engineHolder.uiState.value.currentItem ?: return
+        _qualityOptions.value = emptyList()
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.enqueueDownload(current, variantUrl)) {
                 is AppResult.Success -> _downloadFeedback.value = when (res.data.status) {
                     DownloadStatus.DOWNLOADING -> "Already downloading… Check notification or Downloads."
                     else -> "Download started: ${current.title}"
                 }
+                is AppResult.Error -> _downloadFeedback.value = res.message
+            }
+        }
+    }
+
+    fun pauseCurrentStreamDownload() {
+        val dl = currentDownload.value ?: return
+        viewModelScope.launch {
+            mediaDownloadRepository.pauseDownload(dl.id)
+            _downloadFeedback.value = "Download paused"
+        }
+    }
+
+    fun resumeCurrentStreamDownload() {
+        val dl = currentDownload.value ?: return
+        viewModelScope.launch {
+            when (val res = mediaDownloadRepository.resumeDownload(dl.id)) {
+                is AppResult.Success -> _downloadFeedback.value = "Resuming download…"
                 is AppResult.Error -> _downloadFeedback.value = res.message
             }
         }

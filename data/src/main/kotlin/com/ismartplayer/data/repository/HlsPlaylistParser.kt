@@ -9,9 +9,18 @@ data class HlsSegment(
     val sequenceNumber: Long = 0L
 )
 
+data class HlsVariant(
+    val url: String,
+    val bandwidthBps: Long = 0L,
+    val resolution: String = "",
+    val codecs: String = "",
+    val label: String = ""
+)
+
 data class HlsMediaPlaylist(
     val isMaster: Boolean,
     val bestVariantUrl: String? = null,
+    val variants: List<HlsVariant> = emptyList(),
     val isLive: Boolean = false,
     val isDrmProtected: Boolean = false,
     val initSegmentUrl: String? = null,
@@ -27,8 +36,12 @@ object HlsPlaylistParser {
             .toList()
 
         if (lines.any { it.startsWith("#EXT-X-STREAM-INF:") }) {
-            val best = parseBestMasterVariant(lines, baseUrl)
-            return HlsMediaPlaylist(isMaster = true, bestVariantUrl = best)
+            val variants = parseMasterVariants(lines, baseUrl)
+            return HlsMediaPlaylist(
+                isMaster = true,
+                bestVariantUrl = variants.firstOrNull()?.url,
+                variants = variants
+            )
         }
 
         val isLive = lines.none { it == "#EXT-X-ENDLIST" }
@@ -94,9 +107,8 @@ object HlsPlaylistParser {
         )
     }
 
-    private fun parseBestMasterVariant(lines: List<String>, baseUrl: String): String? {
-        var bestBandwidth = -1L
-        var bestUrl: String? = null
+    private fun parseMasterVariants(lines: List<String>, baseUrl: String): List<HlsVariant> {
+        val result = mutableListOf<HlsVariant>()
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
@@ -104,15 +116,35 @@ object HlsPlaylistParser {
                 val bw = extractAttr(line, "AVERAGE-BANDWIDTH")?.toLongOrNull()
                     ?: extractAttr(line, "BANDWIDTH")?.toLongOrNull()
                     ?: 0L
+                val resolution = extractAttr(line, "RESOLUTION").orEmpty()
+                val codecs = extractQuotedAttr(line, "CODECS").orEmpty()
                 val nextUrl = lines.subList(i + 1, lines.size).firstOrNull { !it.startsWith("#") }
-                if (nextUrl != null && bw >= bestBandwidth) {
-                    bestBandwidth = bw
-                    bestUrl = resolveUrl(baseUrl, nextUrl)
+                if (nextUrl != null) {
+                    val resolved = resolveUrl(baseUrl, nextUrl)
+                    val heightPart = resolution.substringAfter('x', "").toIntOrNull()
+                    val resLabel = when {
+                        heightPart != null && heightPart > 0 -> "${heightPart}p"
+                        resolution.isNotBlank() -> resolution
+                        else -> "Stream"
+                    }
+                    val bwLabel = when {
+                        bw >= 1_000_000L -> String.format(java.util.Locale.US, "%.1f Mbps", bw / 1_000_000.0)
+                        bw >= 1_000L -> "${bw / 1_000L} kbps"
+                        else -> ""
+                    }
+                    val label = if (bwLabel.isNotBlank()) "$resLabel • $bwLabel" else resLabel
+                    result += HlsVariant(
+                        url = resolved,
+                        bandwidthBps = bw,
+                        resolution = resolution,
+                        codecs = codecs,
+                        label = label
+                    )
                 }
             }
             i++
         }
-        return bestUrl
+        return result.distinctBy { it.url }.sortedByDescending { it.bandwidthBps }
     }
 
     fun resolveUrl(baseUrl: String, reference: String): String =

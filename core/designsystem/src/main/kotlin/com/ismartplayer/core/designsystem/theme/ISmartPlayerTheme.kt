@@ -1,6 +1,9 @@
 package com.ismartplayer.core.designsystem.theme
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
@@ -12,6 +15,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -25,14 +32,172 @@ enum class AppThemeMode(
     val description: String,
     val previewBg: Color,
     val previewSurface: Color,
-    val previewText: Color
+    val previewText: Color,
+    val vibeTag: String = "",
+    val auraPrimary: Color = Color(0xFF4F8CFF),
+    val auraSecondary: Color = Color(0xFF8B5CF6),
+    val defaultAccent: AccentPalette? = null,
+    val isConceptTheme: Boolean = false
 ) {
-    DARK("Midnight", "Deep navy dark", Color(0xFF090C12), Color(0xFF121826), Color(0xFFF1F5F9)),
-    AMOLED("OLED Black", "Pure battery-saving black", Color(0xFF000000), Color(0xFF0B0D12), Color(0xFFF8FAFC)),
-    NORD("Nordic Slate", "Cool calm blue-grey", Color(0xFF1A202C), Color(0xFF242C3A), Color(0xFFECEFF4)),
-    SEPIA_DARK("Cinema Warm", "Low-blue late-night mode", Color(0xFF13100D), Color(0xFF1F1A16), Color(0xFFF6EFE7)),
-    LIGHT("Daylight", "Clean bright surface", Color(0xFFF4F6FB), Color(0xFFFFFFFF), Color(0xFF0F172A)),
-    SYSTEM("System", "Follow Android setting", Color(0xFF1E293B), Color(0xFF334155), Color(0xFFF8FAFC))
+    // Movie-Concept & Gen-Z Signature Themes
+    LATVERIA_DOOM(
+        displayName = "Latveria Doom",
+        description = "Forged armor & emerald hex",
+        previewBg = Color(0xFF060A08),
+        previewSurface = Color(0xFF101915),
+        previewText = Color(0xFFE6F4EC),
+        vibeTag = "DOOM",
+        auraPrimary = Color(0xFF00E676),
+        auraSecondary = Color(0xFF76FF03),
+        defaultAccent = AccentPalette.DOOM_EMERALD,
+        isConceptTheme = true
+    ),
+    SPIDER_VERSE(
+        displayName = "Multiverse Glitch",
+        description = "Comic ink, magenta & cyan",
+        previewBg = Color(0xFF0A0614),
+        previewSurface = Color(0xFF170E2A),
+        previewText = Color(0xFFFBF5FF),
+        vibeTag = "GLITCH",
+        auraPrimary = Color(0xFFFF1F6E),
+        auraSecondary = Color(0xFF00E5FF),
+        defaultAccent = AccentPalette.MULTIVERSE_GLITCH,
+        isConceptTheme = true
+    ),
+    SYNTHWAVE_84(
+        displayName = "Synthwave 84",
+        description = "Arcade indigo & laser pink",
+        previewBg = Color(0xFF0B0418),
+        previewSurface = Color(0xFF180B33),
+        previewText = Color(0xFFFDF2FF),
+        vibeTag = "RETRO",
+        auraPrimary = Color(0xFFFF2E97),
+        auraSecondary = Color(0xFF00F0FF),
+        defaultAccent = AccentPalette.LASER_SYNTH,
+        isConceptTheme = true
+    ),
+    DUNE_ARRAKIS(
+        displayName = "Arrakis Spice",
+        description = "Scorched dune & amber glow",
+        previewBg = Color(0xFF0F0A07),
+        previewSurface = Color(0xFF1F140D),
+        previewText = Color(0xFFFAF0E4),
+        vibeTag = "SPICE",
+        auraPrimary = Color(0xFFFF9100),
+        auraSecondary = Color(0xFFFF3D00),
+        defaultAccent = AccentPalette.ARRAKIS_SPICE,
+        isConceptTheme = true
+    ),
+    BLADE_RUNNER(
+        displayName = "Neon 2049",
+        description = "Rain slate, teal & orange",
+        previewBg = Color(0xFF060E12),
+        previewSurface = Color(0xFF0E1D26),
+        previewText = Color(0xFFE6F7FA),
+        vibeTag = "CYBER",
+        auraPrimary = Color(0xFF00F0FF),
+        auraSecondary = Color(0xFFFF6D00),
+        defaultAccent = AccentPalette.REPLICANT_TEAL,
+        isConceptTheme = true
+    ),
+    GOTHAM_NOIR(
+        displayName = "Gotham Noir",
+        description = "Tactical steel & signal gold",
+        previewBg = Color(0xFF08090B),
+        previewSurface = Color(0xFF13161B),
+        previewText = Color(0xFFF2F4F7),
+        vibeTag = "NOIR",
+        auraPrimary = Color(0xFFFFD54F),
+        auraSecondary = Color(0xFF78909C),
+        defaultAccent = AccentPalette.SIGNAL_GOLD,
+        isConceptTheme = true
+    ),
+    BRAT_ACID(
+        displayName = "Cyber Lime",
+        description = "Y2K void & electric acid",
+        previewBg = Color(0xFF070805),
+        previewSurface = Color(0xFF12150C),
+        previewText = Color(0xFFF4F9E6),
+        vibeTag = "Y2K",
+        auraPrimary = Color(0xFFC6FF00),
+        auraSecondary = Color(0xFF9D4EDD),
+        defaultAccent = AccentPalette.ACID_LIME,
+        isConceptTheme = true
+    ),
+    COSMIC_VOID(
+        displayName = "Interstellar",
+        description = "Event horizon & pulsar blue",
+        previewBg = Color(0xFF04060D),
+        previewSurface = Color(0xFF0C1224),
+        previewText = Color(0xFFECF4FF),
+        vibeTag = "COSMOS",
+        auraPrimary = Color(0xFF4CC9F0),
+        auraSecondary = Color(0xFFF4A261),
+        defaultAccent = AccentPalette.PULSAR_BLUE,
+        isConceptTheme = true
+    ),
+
+    // Classic Themes (kept for backwards compatibility)
+    DARK(
+        displayName = "Midnight",
+        description = "Deep navy dark",
+        previewBg = Color(0xFF090C12),
+        previewSurface = Color(0xFF121826),
+        previewText = Color(0xFFF1F5F9),
+        vibeTag = "CLASSIC",
+        auraPrimary = Color(0xFF4F8CFF),
+        auraSecondary = Color(0xFF8B5CF6)
+    ),
+    AMOLED(
+        displayName = "OLED Black",
+        description = "Pure battery-saving black",
+        previewBg = Color(0xFF000000),
+        previewSurface = Color(0xFF0B0D12),
+        previewText = Color(0xFFF8FAFC),
+        vibeTag = "OLED",
+        auraPrimary = Color(0xFF6366F1),
+        auraSecondary = Color(0xFF22D3EE)
+    ),
+    NORD(
+        displayName = "Nordic Slate",
+        description = "Cool calm blue-grey",
+        previewBg = Color(0xFF1A202C),
+        previewSurface = Color(0xFF242C3A),
+        previewText = Color(0xFFECEFF4),
+        vibeTag = "CALM",
+        auraPrimary = Color(0xFF88C0D0),
+        auraSecondary = Color(0xFF81A1C1)
+    ),
+    SEPIA_DARK(
+        displayName = "Cinema Warm",
+        description = "Low-blue late-night mode",
+        previewBg = Color(0xFF13100D),
+        previewSurface = Color(0xFF1F1A16),
+        previewText = Color(0xFFF6EFE7),
+        vibeTag = "WARM",
+        auraPrimary = Color(0xFFF59E0B),
+        auraSecondary = Color(0xFFD97706)
+    ),
+    LIGHT(
+        displayName = "Daylight",
+        description = "Clean bright surface",
+        previewBg = Color(0xFFF4F6FB),
+        previewSurface = Color(0xFFFFFFFF),
+        previewText = Color(0xFF0F172A),
+        vibeTag = "LIGHT",
+        auraPrimary = Color(0xFF3B82F6),
+        auraSecondary = Color(0xFF8B5CF6)
+    ),
+    SYSTEM(
+        displayName = "System",
+        description = "Follow Android setting",
+        previewBg = Color(0xFF1E293B),
+        previewSurface = Color(0xFF334155),
+        previewText = Color(0xFFF8FAFC),
+        vibeTag = "AUTO",
+        auraPrimary = Color(0xFF4F8CFF),
+        auraSecondary = Color(0xFF8B5CF6)
+    )
 }
 
 enum class AccentPalette(
@@ -40,8 +205,85 @@ enum class AccentPalette(
     val shortName: String,
     val primary: Color,
     val secondary: Color,
-    val tertiary: Color
+    val tertiary: Color,
+    val onPrimary: Color = Color.White,
+    val onSecondary: Color = Color.White
 ) {
+    // Concept-inspired signature accents
+    DOOM_EMERALD(
+        displayName = "Doom Emerald & Steel",
+        shortName = "Doom",
+        primary = Color(0xFF00E676),
+        secondary = Color(0xFF76FF03),
+        tertiary = Color(0xFFA7C4B5),
+        onPrimary = Color(0xFF03170B),
+        onSecondary = Color(0xFF0B1A02)
+    ),
+    MULTIVERSE_GLITCH(
+        displayName = "Multiverse Glitch",
+        shortName = "Glitch",
+        primary = Color(0xFFFF1F6E),
+        secondary = Color(0xFF00E5FF),
+        tertiary = Color(0xFFFFE600),
+        onPrimary = Color.White,
+        onSecondary = Color(0xFF001B21)
+    ),
+    LASER_SYNTH(
+        displayName = "Laser Synthwave",
+        shortName = "Synth",
+        primary = Color(0xFFFF2E97),
+        secondary = Color(0xFF00F0FF),
+        tertiary = Color(0xFFA855F7),
+        onPrimary = Color.White,
+        onSecondary = Color(0xFF001C22)
+    ),
+    ARRAKIS_SPICE(
+        displayName = "Arrakis Spice",
+        shortName = "Spice",
+        primary = Color(0xFFFF9100),
+        secondary = Color(0xFFFF3D00),
+        tertiary = Color(0xFFFFD180),
+        onPrimary = Color(0xFF1F0C00),
+        onSecondary = Color.White
+    ),
+    REPLICANT_TEAL(
+        displayName = "Replicant Teal",
+        shortName = "2049",
+        primary = Color(0xFF00F0FF),
+        secondary = Color(0xFFFF6D00),
+        tertiary = Color(0xFF80D8FF),
+        onPrimary = Color(0xFF001B20),
+        onSecondary = Color(0xFF1F0A00)
+    ),
+    SIGNAL_GOLD(
+        displayName = "Signal Gold",
+        shortName = "Noir",
+        primary = Color(0xFFFFD54F),
+        secondary = Color(0xFF90A4AE),
+        tertiary = Color(0xFFFFE082),
+        onPrimary = Color(0xFF1A1400),
+        onSecondary = Color(0xFF0B1014)
+    ),
+    ACID_LIME(
+        displayName = "Cyber Acid Lime",
+        shortName = "Acid",
+        primary = Color(0xFFC6FF00),
+        secondary = Color(0xFF9D4EDD),
+        tertiary = Color(0xFF00F5D4),
+        onPrimary = Color(0xFF111900),
+        onSecondary = Color.White
+    ),
+    PULSAR_BLUE(
+        displayName = "Pulsar Horizon",
+        shortName = "Cosmos",
+        primary = Color(0xFF4CC9F0),
+        secondary = Color(0xFFF4A261),
+        tertiary = Color(0xFF7209B7),
+        onPrimary = Color(0xFF021622),
+        onSecondary = Color(0xFF200E00)
+    ),
+
+    // Classic accents
     ELECTRIC_VIOLET(
         displayName = "Electric Blue & Violet",
         shortName = "Electric",
@@ -82,7 +324,8 @@ enum class AccentPalette(
         shortName = "Gold",
         primary = Color(0xFFF59E0B),
         secondary = Color(0xFFF97316),
-        tertiary = Color(0xFFFACC15)
+        tertiary = Color(0xFFFACC15),
+        onPrimary = Color(0xFF1A0F00)
     ),
     ROSE_QUARTZ(
         displayName = "Rose Quartz",
@@ -99,6 +342,18 @@ enum class AccentPalette(
         tertiary = Color(0xFF2DD4BF)
     )
 }
+
+@Immutable
+data class ThemeAtmosphere(
+    val mode: AppThemeMode = AppThemeMode.DARK,
+    val accent: AccentPalette = AccentPalette.ELECTRIC_VIOLET,
+    val auraPrimary: Color = Color(0xFF4F8CFF),
+    val auraSecondary: Color = Color(0xFF8B5CF6),
+    val isDark: Boolean = true,
+    val isConceptTheme: Boolean = false
+)
+
+val LocalThemeAtmosphere = compositionLocalOf { ThemeAtmosphere() }
 
 object SmartPlayerColors {
     val Error = Color(0xFFEF4444)
@@ -119,11 +374,11 @@ private fun buildDarkColors(
     onMuted: Color = Color(0xFF94A3B8)
 ): ColorScheme = darkColorScheme(
     primary = palette.primary,
-    onPrimary = Color.White,
+    onPrimary = palette.onPrimary,
     primaryContainer = palette.primary.copy(alpha = 0.20f),
     onPrimaryContainer = palette.primary,
     secondary = palette.secondary,
-    onSecondary = Color.White,
+    onSecondary = palette.onSecondary,
     secondaryContainer = palette.secondary.copy(alpha = 0.20f),
     onSecondaryContainer = palette.secondary,
     tertiary = palette.tertiary,
@@ -147,12 +402,12 @@ private fun buildDarkColors(
 
 private fun buildLightColors(palette: AccentPalette): ColorScheme = lightColorScheme(
     primary = palette.primary,
-    onPrimary = Color.White,
-    primaryContainer = palette.primary.copy(alpha = 0.12f),
+    onPrimary = palette.onPrimary,
+    primaryContainer = palette.primary.copy(alpha = 0.14f),
     onPrimaryContainer = palette.primary,
     secondary = palette.secondary,
-    onSecondary = Color.White,
-    secondaryContainer = palette.secondary.copy(alpha = 0.12f),
+    onSecondary = palette.onSecondary,
+    secondaryContainer = palette.secondary.copy(alpha = 0.14f),
     onSecondaryContainer = palette.secondary,
     tertiary = palette.tertiary,
     background = Color(0xFFF4F6FB),
@@ -262,6 +517,16 @@ val SmartPlayerShapes = Shapes(
 )
 
 @Composable
+private fun animateThemeColor(target: Color): Color {
+    val color by animateColorAsState(
+        targetValue = target,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "themeColor"
+    )
+    return color
+}
+
+@Composable
 fun ISmartPlayerTheme(
     themeMode: AppThemeMode = AppThemeMode.DARK,
     accentPalette: AccentPalette = AccentPalette.ELECTRIC_VIOLET,
@@ -271,12 +536,12 @@ fun ISmartPlayerTheme(
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
     val useDark = when (themeMode) {
-        AppThemeMode.DARK, AppThemeMode.AMOLED, AppThemeMode.NORD, AppThemeMode.SEPIA_DARK -> true
         AppThemeMode.LIGHT -> false
         AppThemeMode.SYSTEM -> systemDark
+        else -> true
     }
 
-    val colorScheme = when {
+    val targetScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val base = if (useDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             when (themeMode) {
@@ -285,6 +550,94 @@ fun ISmartPlayerTheme(
                 else -> base
             }
         }
+        themeMode == AppThemeMode.LATVERIA_DOOM -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF060A08),
+            surface = Color(0xFF0F1713),
+            surfaceVariant = Color(0xFF16221C),
+            surfaceHigh = Color(0xFF1F3028),
+            outline = Color(0xFF3E594B),
+            outlineVariant = Color(0xFF1E2D26),
+            onSurface = Color(0xFFE6F4EC),
+            onMuted = Color(0xFF8CA89A)
+        )
+        themeMode == AppThemeMode.SPIDER_VERSE -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF0A0614),
+            surface = Color(0xFF150D26),
+            surfaceVariant = Color(0xFF21143B),
+            surfaceHigh = Color(0xFF2D1B4F),
+            outline = Color(0xFF532C85),
+            outlineVariant = Color(0xFF2D194C),
+            onSurface = Color(0xFFFBF5FF),
+            onMuted = Color(0xFFBBA5DA)
+        )
+        themeMode == AppThemeMode.SYNTHWAVE_84 -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF0B0418),
+            surface = Color(0xFF160A2E),
+            surfaceVariant = Color(0xFF231047),
+            surfaceHigh = Color(0xFF301760),
+            outline = Color(0xFF5E2B99),
+            outlineVariant = Color(0xFF301552),
+            onSurface = Color(0xFFFDF2FF),
+            onMuted = Color(0xFFC2A2E0)
+        )
+        themeMode == AppThemeMode.DUNE_ARRAKIS -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF0F0A07),
+            surface = Color(0xFF1B120C),
+            surfaceVariant = Color(0xFF291C13),
+            surfaceHigh = Color(0xFF38261A),
+            outline = Color(0xFF66452E),
+            outlineVariant = Color(0xFF352317),
+            onSurface = Color(0xFFFAF0E4),
+            onMuted = Color(0xFFC9AE91)
+        )
+        themeMode == AppThemeMode.BLADE_RUNNER -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF060E12),
+            surface = Color(0xFF0E1A22),
+            surfaceVariant = Color(0xFF152733),
+            surfaceHigh = Color(0xFF1D3646),
+            outline = Color(0xFF2E5A6E),
+            outlineVariant = Color(0xFF1B3442),
+            onSurface = Color(0xFFE6F7FA),
+            onMuted = Color(0xFF8BB2BD)
+        )
+        themeMode == AppThemeMode.GOTHAM_NOIR -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF08090B),
+            surface = Color(0xFF111317),
+            surfaceVariant = Color(0xFF1A1D23),
+            surfaceHigh = Color(0xFF242830),
+            outline = Color(0xFF454C59),
+            outlineVariant = Color(0xFF23272F),
+            onSurface = Color(0xFFF2F4F7),
+            onMuted = Color(0xFF9EA6B5)
+        )
+        themeMode == AppThemeMode.BRAT_ACID -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF070805),
+            surface = Color(0xFF11130C),
+            surfaceVariant = Color(0xFF1B1F13),
+            surfaceHigh = Color(0xFF272C1A),
+            outline = Color(0xFF4F5931),
+            outlineVariant = Color(0xFF272D19),
+            onSurface = Color(0xFFF4F9E6),
+            onMuted = Color(0xFFA9B487)
+        )
+        themeMode == AppThemeMode.COSMIC_VOID -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF04060D),
+            surface = Color(0xFF0B1020),
+            surfaceVariant = Color(0xFF121B33),
+            surfaceHigh = Color(0xFF1A2647),
+            outline = Color(0xFF2F4478),
+            outlineVariant = Color(0xFF182442),
+            onSurface = Color(0xFFECF4FF),
+            onMuted = Color(0xFF91A7CC)
+        )
         themeMode == AppThemeMode.AMOLED -> buildDarkColors(
             palette = accentPalette,
             bg = Color(0xFF000000),
@@ -328,10 +681,51 @@ fun ISmartPlayerTheme(
         else -> buildLightColors(accentPalette)
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = SmartPlayerTypography,
-        shapes = SmartPlayerShapes,
-        content = content
+    // Smooth cross-fade when switching themes or accents live
+    val animatedScheme = targetScheme.copy(
+        primary = animateThemeColor(targetScheme.primary),
+        onPrimary = animateThemeColor(targetScheme.onPrimary),
+        primaryContainer = animateThemeColor(targetScheme.primaryContainer),
+        onPrimaryContainer = animateThemeColor(targetScheme.onPrimaryContainer),
+        secondary = animateThemeColor(targetScheme.secondary),
+        onSecondary = animateThemeColor(targetScheme.onSecondary),
+        secondaryContainer = animateThemeColor(targetScheme.secondaryContainer),
+        tertiary = animateThemeColor(targetScheme.tertiary),
+        background = animateThemeColor(targetScheme.background),
+        onBackground = animateThemeColor(targetScheme.onBackground),
+        surface = animateThemeColor(targetScheme.surface),
+        onSurface = animateThemeColor(targetScheme.onSurface),
+        surfaceVariant = animateThemeColor(targetScheme.surfaceVariant),
+        onSurfaceVariant = animateThemeColor(targetScheme.onSurfaceVariant),
+        surfaceContainer = animateThemeColor(targetScheme.surfaceContainer),
+        surfaceContainerHigh = animateThemeColor(targetScheme.surfaceContainerHigh),
+        surfaceContainerHighest = animateThemeColor(targetScheme.surfaceContainerHighest),
+        outline = animateThemeColor(targetScheme.outline),
+        outlineVariant = animateThemeColor(targetScheme.outlineVariant)
     )
+
+    val auraPrimary = animateThemeColor(
+        if (themeMode.isConceptTheme) accentPalette.primary else themeMode.auraPrimary
+    )
+    val auraSecondary = animateThemeColor(
+        if (themeMode.isConceptTheme) accentPalette.secondary else themeMode.auraSecondary
+    )
+
+    val atmosphere = ThemeAtmosphere(
+        mode = themeMode,
+        accent = accentPalette,
+        auraPrimary = auraPrimary,
+        auraSecondary = auraSecondary,
+        isDark = useDark,
+        isConceptTheme = themeMode.isConceptTheme
+    )
+
+    CompositionLocalProvider(LocalThemeAtmosphere provides atmosphere) {
+        MaterialTheme(
+            colorScheme = animatedScheme,
+            typography = SmartPlayerTypography,
+            shapes = SmartPlayerShapes,
+            content = content
+        )
+    }
 }

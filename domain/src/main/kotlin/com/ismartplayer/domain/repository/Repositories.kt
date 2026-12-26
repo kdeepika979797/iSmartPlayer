@@ -153,7 +153,13 @@ interface SettingsRepository {
 
 interface MediaDownloadRepository {
     fun observeDownloads(): Flow<List<com.ismartplayer.domain.model.MediaDownloadItem>>
-    suspend fun enqueueDownload(item: PlayableItem): AppResult<com.ismartplayer.domain.model.MediaDownloadItem>
+    suspend fun inspectStreamQualities(url: String, mimeType: String? = null): List<com.ismartplayer.domain.model.StreamQualityOption>
+    suspend fun enqueueDownload(
+        item: PlayableItem,
+        selectedVariantUrl: String? = null
+    ): AppResult<com.ismartplayer.domain.model.MediaDownloadItem>
+    suspend fun pauseDownload(id: String)
+    suspend fun resumeDownload(id: String): AppResult<Unit>
     suspend fun retryDownload(id: String): AppResult<Unit>
     suspend fun cancelDownload(id: String)
     suspend fun removeDownload(id: String, deleteFile: Boolean)

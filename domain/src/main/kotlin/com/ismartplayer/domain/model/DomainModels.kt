@@ -288,10 +288,19 @@ data class SubtitleDownloadItem(
 enum class DownloadStatus {
     QUEUED,
     DOWNLOADING,
+    PAUSED,
     COMPLETED,
     FAILED,
     CANCELLED
 }
+
+data class StreamQualityOption(
+    val label: String,
+    val url: String,
+    val bandwidthBps: Long = 0L,
+    val resolution: String = "",
+    val isAudioOnly: Boolean = false
+)
 
 data class MediaDownloadItem(
     val id: String,
@@ -307,6 +316,8 @@ data class MediaDownloadItem(
     val totalBytes: Long = -1L,
     val completedSegments: Int = 0,
     val totalSegments: Int = 0,
+    val speedBytesPerSec: Long = 0L,
+    val etaSeconds: Long? = null,
     val errorMessage: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()

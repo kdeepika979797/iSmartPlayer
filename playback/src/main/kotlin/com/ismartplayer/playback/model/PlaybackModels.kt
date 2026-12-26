@@ -1,8 +1,10 @@
 package com.ismartplayer.playback.model
 
+import androidx.media3.common.text.Cue
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.model.PlayableItem
 import com.ismartplayer.domain.model.RepeatModeOption
+import com.ismartplayer.playback.subtitle.StyledAssCue
 
 data class TrackOption(
     val id: String,
@@ -56,9 +58,19 @@ data class PlaybackUiState(
     val errorMessage: String? = null,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
-    val stats: PlaybackStats = PlaybackStats()
+    val stats: PlaybackStats = PlaybackStats(),
+    val volumeBoostPercent: Int = 100,
+    val volumeBoostSupported: Boolean = false,
+    val repeatStartMs: Long? = null,
+    val repeatEndMs: Long? = null,
+    val subtitleCues: List<Cue> = emptyList(),
+    val styledAssCues: List<StyledAssCue> = emptyList(),
+    val hasRichAssOverlay: Boolean = false,
+    val autoPlayNextCountdownSec: Int? = null,
+    val isSoftwareFallbackActive: Boolean = false
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
     val hasActiveMedia: Boolean get() = currentItem != null
+    val hasAbRepeat: Boolean get() = repeatStartMs != null && repeatEndMs != null && repeatEndMs > repeatStartMs
 }
