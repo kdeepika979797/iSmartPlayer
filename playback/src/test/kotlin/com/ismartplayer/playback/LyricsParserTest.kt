@@ -87,4 +87,36 @@ class LyricsParserTest {
     fun returnsNullOnBlankOrMetadataOnlyInput() {
         assertThat(LyricsParser.parse("   \n[ar:Nobody]\n[ti:Empty]", LyricsSource.MANUAL_FILE)).isNull()
     }
+
+    @Test
+    fun sanitizesPlaceholderArtistsAndCleansNoisyFilenames() {
+        assertThat(LrclibClient.sanitizeMeta("Unknown Artist")).isNull()
+        assertThat(LrclibClient.sanitizeMeta("Unknown Album")).isNull()
+        assertThat(LrclibClient.sanitizeMeta("<unknown>")).isNull()
+        assertThat(LrclibClient.sanitizeMeta("SMB")).isNull()
+        assertThat(LrclibClient.sanitizeMeta("A-R Rahman")).isEqualTo("A-R Rahman")
+        assertThat(LrclibClient.cleanQuery("01_Kesariya_(From Brahmastra)_[320kbps].mp3"))
+            .isEqualTo("Kesariya")
+        assertThat(LrclibClient.cleanQuery("Shape_of_You (Official Video) 128kbps.m4a"))
+            .isEqualTo("Shape of You")
+    }
+
+    @Test
+    fun parsesCandidateMetadataAndRanksSyncedClosestDurationFirst() {
+        val arrayJson = """
+            [
+              {"id":1,"trackName":"Song","artistName":"Artist A","albumName":"Alb","duration":200.0,"plainLyrics":"Line 1","syncedLyrics":null},
+              {"id":2,"trackName":"Song","artistName":"Artist A","albumName":"Live","duration":260.0,"plainLyrics":"Line","syncedLyrics":"[00:01.00]Far"},
+              {"id":3,"trackName":"Song","artistName":"Artist A","albumName":"Studio","duration":202.0,"plainLyrics":"Line","syncedLyrics":"[00:01.00]Close"}
+            ]
+        """.trimIndent()
+
+        val candidates = LrclibClient.parseCandidatesArrayJson(arrayJson, targetDurationSec = 200L)
+        assertThat(candidates).hasSize(3)
+        assertThat(candidates[0].albumName).isEqualTo("Studio")
+        assertThat(candidates[0].durationSec).isEqualTo(202L)
+        assertThat(candidates[0].track.isSynced).isTrue()
+        assertThat(candidates[1].albumName).isEqualTo("Live")
+        assertThat(candidates[2].track.isSynced).isFalse()
+    }
 }

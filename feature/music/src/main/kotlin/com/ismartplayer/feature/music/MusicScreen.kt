@@ -509,17 +509,28 @@ fun MusicPlayerScreen(
                 label = "artworkLyricsSwitch"
             ) { showingLyrics ->
                 if (showingLyrics) {
+                    val artistHint = remember(current?.subtitle) {
+                        com.ismartplayer.playback.lyrics.LyricsLoader.parseArtistAndAlbum(current?.subtitle).first
+                    }
                     LyricsPanel(
+                        currentTitle = current?.title.orEmpty(),
+                        currentArtistHint = artistHint,
                         lyrics = state.lyrics,
                         activeLineIndex = state.activeLyricIndex,
                         offsetMs = state.lyricsOffsetMs,
                         isLoading = state.lyricsLoading,
                         errorMessage = state.lyricsError,
+                        isSearching = state.lyricsSearching,
+                        searchResults = state.lyricsSearchResults,
+                        searchError = state.lyricsSearchError,
                         onSeekToMs = { viewModel.engineHolder.seekTo(it) },
                         onPickFile = {
                             lyricsPickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
                         },
                         onFetchOnline = viewModel.engineHolder::fetchLyricsOnline,
+                        onSearchOnline = viewModel.engineHolder::searchLyricsOnline,
+                        onSelectCandidate = viewModel.engineHolder::selectLyricsCandidate,
+                        onClearSearch = viewModel.engineHolder::clearLyricsSearch,
                         onReloadOffline = { viewModel.engineHolder.loadLyricsForCurrent(force = true) },
                         onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
                         onResetOffset = viewModel.engineHolder::resetLyricsOffset,

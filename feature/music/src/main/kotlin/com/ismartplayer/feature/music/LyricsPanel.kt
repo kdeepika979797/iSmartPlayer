@@ -15,10 +15,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,17 +29,24 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,27 +57,39 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.designsystem.theme.themeCardBorder
 import com.ismartplayer.core.designsystem.theme.themeGlassSurface
+import com.ismartplayer.playback.lyrics.LrclibClient
+import com.ismartplayer.playback.lyrics.LyricsCandidate
 import com.ismartplayer.playback.lyrics.LyricsTrack
 import java.util.Locale
 
 @Composable
 fun LyricsPanel(
+    currentTitle: String,
+    currentArtistHint: String?,
     lyrics: LyricsTrack?,
     activeLineIndex: Int,
     offsetMs: Long,
     isLoading: Boolean,
     errorMessage: String?,
+    isSearching: Boolean,
+    searchResults: List<LyricsCandidate>,
+    searchError: String?,
     onSeekToMs: (Long) -> Unit,
     onPickFile: () -> Unit,
     onFetchOnline: () -> Unit,
+    onSearchOnline: (title: String, artist: String) -> Unit,
+    onSelectCandidate: (LyricsCandidate) -> Unit,
+    onClearSearch: () -> Unit,
     onReloadOffline: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
+    var showSearchDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(activeLineIndex, lyrics?.isSynced) {
         if (lyrics?.isSynced == true && activeLineIndex in lyrics.lines.indices) {
@@ -116,6 +137,14 @@ fun LyricsPanel(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search LRCLIB manually",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                     IconButton(onClick = onPickFile, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.FolderOpen,
@@ -127,7 +156,7 @@ fun LyricsPanel(
                     IconButton(onClick = onFetchOnline, modifier = Modifier.size(34.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.CloudDownload,
-                            contentDescription = "Search online on LRCLIB",
+                            contentDescription = "Quick download from LRCLIB",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -140,6 +169,26 @@ fun LyricsPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                }
+            }
+
+            // Show inline error banner even if previous lyrics remain displayed
+            if (errorMessage != null && lyrics != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
@@ -195,7 +244,7 @@ fun LyricsPanel(
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                             Text(
-                                text = "Loading lyrics…",
+                                text = "Searching lyrics…",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -261,13 +310,13 @@ fun LyricsPanel(
                         Column(
                             modifier = Modifier.padding(horizontal = 24.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Lyrics,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(36.dp)
                             )
                             Text(
                                 text = errorMessage ?: "No embedded or local .lrc lyrics found.",
@@ -277,12 +326,12 @@ fun LyricsPanel(
                             )
                             Spacer(Modifier.height(2.dp))
                             OutlinedButton(
-                                onClick = onFetchOnline,
+                                onClick = { showSearchDialog = true },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Icon(Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Search Online (LRCLIB)", maxLines = 1)
+                                Text("Search Lyrics (LRCLIB)", maxLines = 1)
                             }
                             TextButton(onClick = onPickFile) {
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -294,5 +343,123 @@ fun LyricsPanel(
                 }
             }
         }
+    }
+
+    if (showSearchDialog) {
+        var titleInput by remember(currentTitle) { mutableStateOf(LrclibClient.cleanQuery(currentTitle)) }
+        var artistInput by remember(currentArtistHint) { mutableStateOf(currentArtistHint.orEmpty()) }
+
+        AlertDialog(
+            onDismissRequest = {
+                showSearchDialog = false
+                onClearSearch()
+            },
+            title = { Text("Search LRCLIB Lyrics") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = titleInput,
+                        onValueChange = { titleInput = it },
+                        label = { Text("Song Title") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = artistInput,
+                        onValueChange = { artistInput = it },
+                        label = { Text("Artist (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    when {
+                        isSearching -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Searching lrclib.net…", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        searchError != null -> {
+                            Text(
+                                text = searchError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        searchResults.isNotEmpty() -> {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                items(searchResults) { candidate ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                onSelectCandidate(candidate)
+                                                showSearchDialog = false
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(
+                                                    text = candidate.trackName,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                val meta = listOfNotNull(
+                                                    candidate.artistName.takeIf { it.isNotBlank() },
+                                                    candidate.albumName.takeIf { it.isNotBlank() },
+                                                    candidate.durationSec?.let { Formatters.formatDuration(it * 1000L) }
+                                                ).joinToString(" • ")
+                                                Text(
+                                                    text = meta,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Text(
+                                                text = if (candidate.track.isSynced) "SYNC" else "TXT",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (candidate.track.isSynced) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = { onSearchOnline(titleInput, artistInput) }) {
+                    Text("Search")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showSearchDialog = false
+                    onClearSearch()
+                }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }

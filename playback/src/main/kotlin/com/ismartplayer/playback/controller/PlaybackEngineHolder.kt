@@ -42,6 +42,7 @@ import com.ismartplayer.domain.usecase.SavePlaybackProgressUseCase
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
 import com.ismartplayer.playback.lyrics.LrclibClient
+import com.ismartplayer.playback.lyrics.LyricsCandidate
 import com.ismartplayer.playback.lyrics.LyricsLoader
 import com.ismartplayer.playback.lyrics.LyricsParser
 import com.ismartplayer.playback.lyrics.LyricsSource
@@ -160,7 +161,10 @@ class PlaybackEngineHolder @Inject constructor(
                     lyricsLoading = if (isPlaylistReset) it.lyricsLoading else false,
                     lyricsError = if (isPlaylistReset) it.lyricsError else null,
                     lyricsOffsetMs = if (isPlaylistReset) it.lyricsOffsetMs else 0L,
-                    activeLyricIndex = if (isPlaylistReset) it.activeLyricIndex else -1
+                    activeLyricIndex = if (isPlaylistReset) it.activeLyricIndex else -1,
+                    lyricsSearching = if (isPlaylistReset) it.lyricsSearching else false,
+                    lyricsSearchResults = if (isPlaylistReset) it.lyricsSearchResults else emptyList(),
+                    lyricsSearchError = if (isPlaylistReset) it.lyricsSearchError else null
                 )
             }
 
@@ -871,7 +875,7 @@ class PlaybackEngineHolder @Inject constructor(
         lyricsJob = scope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
-                    LrclibClient.fetchLyrics(
+                    LrclibClient.fetchLyricsWithQuery(
                         title = item.title,
                         artist = artist,
                         album = album,
@@ -880,7 +884,8 @@ class PlaybackEngineHolder @Inject constructor(
                 }
             }
             if (_uiState.value.currentItem?.uri != targetUri) return@launch
-            result.onSuccess { track ->
+            result.onSuccess { outcome ->
+                val track = outcome.track
                 if (track != null) {
                     withContext(Dispatchers.IO) {
                         LyricsLoader.saveToCache(context, targetUri, track)
@@ -899,7 +904,7 @@ class PlaybackEngineHolder @Inject constructor(
                     _uiState.update {
                         it.copy(
                             lyricsLoading = false,
-                            lyricsError = "No matching lyrics found on LRCLIB for \"${item.title}\"."
+                            lyricsError = "No lyrics found on LRCLIB for \"${outcome.queryUsed}\". Tap Search to edit title/artist."
                         )
                     }
                 }
@@ -911,6 +916,73 @@ class PlaybackEngineHolder @Inject constructor(
                     )
                 }
             }
+        }
+    }
+
+    fun searchLyricsOnline(queryTitle: String, queryArtist: String) {
+        val cleanTitle = queryTitle.trim()
+        val cleanArtist = queryArtist.trim()
+        if (cleanTitle.isBlank()) {
+            _uiState.update { it.copy(lyricsSearchError = "Enter a song title to search.") }
+            return
+        }
+        val durationMs = _uiState.value.durationMs.takeIf { it > 0L } ?: (_uiState.value.currentItem?.durationMs ?: 0L)
+        _uiState.update { it.copy(lyricsSearching = true, lyricsSearchError = null, lyricsSearchResults = emptyList()) }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    LrclibClient.searchCandidates(
+                        title = cleanTitle,
+                        artist = cleanArtist.takeIf { it.isNotBlank() },
+                        durationMs = durationMs
+                    )
+                }
+            }
+            result.onSuccess { candidates ->
+                _uiState.update {
+                    it.copy(
+                        lyricsSearching = false,
+                        lyricsSearchResults = candidates,
+                        lyricsSearchError = if (candidates.isEmpty()) "No matches found for \"$cleanTitle\"." else null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        lyricsSearching = false,
+                        lyricsSearchError = "Search failed: ${err.message ?: "Check internet connection"}"
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectLyricsCandidate(candidate: LyricsCandidate) {
+        val targetUri = _uiState.value.currentItem?.uri
+        if (targetUri != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    LyricsLoader.saveToCache(context, targetUri, candidate.track)
+                }
+            }
+            lyricsLoadedForUri = targetUri
+        }
+        _uiState.update {
+            it.copy(
+                lyrics = candidate.track,
+                lyricsLoading = false,
+                lyricsError = null,
+                lyricsOffsetMs = 0L,
+                activeLyricIndex = candidate.track.activeLineIndex(it.positionMs, 0L),
+                lyricsSearchResults = emptyList(),
+                lyricsSearchError = null
+            )
+        }
+    }
+
+    fun clearLyricsSearch() {
+        _uiState.update {
+            it.copy(lyricsSearching = false, lyricsSearchResults = emptyList(), lyricsSearchError = null)
         }
     }
 

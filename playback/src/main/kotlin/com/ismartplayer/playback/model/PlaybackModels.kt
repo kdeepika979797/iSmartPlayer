@@ -4,6 +4,7 @@ import androidx.media3.common.text.Cue
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.model.PlayableItem
 import com.ismartplayer.domain.model.RepeatModeOption
+import com.ismartplayer.playback.lyrics.LyricsCandidate
 import com.ismartplayer.playback.lyrics.LyricsTrack
 import com.ismartplayer.playback.subtitle.StyledAssCue
 
@@ -73,7 +74,10 @@ data class PlaybackUiState(
     val lyricsLoading: Boolean = false,
     val lyricsError: String? = null,
     val lyricsOffsetMs: Long = 0L,
-    val activeLyricIndex: Int = -1
+    val activeLyricIndex: Int = -1,
+    val lyricsSearching: Boolean = false,
+    val lyricsSearchResults: List<LyricsCandidate> = emptyList(),
+    val lyricsSearchError: String? = null
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f

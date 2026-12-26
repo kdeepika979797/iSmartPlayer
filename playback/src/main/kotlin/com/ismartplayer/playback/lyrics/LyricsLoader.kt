@@ -80,9 +80,9 @@ object LyricsLoader {
 
     fun parseArtistAndAlbum(subtitle: String?): Pair<String?, String?> {
         if (subtitle.isNullOrBlank()) return null to null
-        val parts = subtitle.split("•", "·", "-").map { it.trim() }.filter { it.isNotBlank() }
-        val artist = parts.getOrNull(0)?.takeIf { !it.contains("iSmartPlayer", true) }
-        val album = parts.getOrNull(1)
+        val parts = subtitle.split("•", "·").map { it.trim() }.filter { it.isNotBlank() }
+        val artist = LrclibClient.sanitizeMeta(parts.getOrNull(0))
+        val album = LrclibClient.sanitizeMeta(parts.getOrNull(1))
         return artist to album
     }
 
