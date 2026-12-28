@@ -78,6 +78,10 @@ object LyricsLoader {
         LyricsParser.parse(f.readText(Charsets.UTF_8), LyricsSource.ONLINE_LRCLIB, "LRCLIB (Cached)")
     }.getOrNull()
 
+    fun deleteCachedLyrics(context: Context, mediaUri: String) {
+        runCatching { cacheFileFor(context, mediaUri).delete() }
+    }
+
     fun parseArtistAndAlbum(subtitle: String?): Pair<String?, String?> {
         if (subtitle.isNullOrBlank()) return null to null
         val parts = subtitle.split("•", "·").map { it.trim() }.filter { it.isNotBlank() }

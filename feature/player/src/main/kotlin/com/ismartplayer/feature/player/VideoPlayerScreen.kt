@@ -38,6 +38,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -1652,14 +1653,15 @@ fun VideoPlayerScreen(
 
     // OpenSubtitles Search Dialog (manual API key entry preserved!)
     if (showSubtitleSearchDialog) {
+        var editingApiKey by remember(subSearch.hasApiKey) { mutableStateOf(!subSearch.hasApiKey) }
         AlertDialog(
             onDismissRequest = { showSubtitleSearchDialog = false },
             title = { Text("Download Subtitles (OpenSubtitles)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!subSearch.hasApiKey) {
+                    if (editingApiKey) {
                         Text(
-                            "Paste your free OpenSubtitles.com API key (stored encrypted in Android Keystore):",
+                            "Free key: opensubtitles.com → Profile → API Consumers → Create Consumer → copy the API Key (not your password). Stored encrypted in Android Keystore.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1667,11 +1669,40 @@ fun VideoPlayerScreen(
                             OutlinedTextField(
                                 value = apiKeyDraft,
                                 onValueChange = { apiKeyDraft = it },
-                                label = { Text("API Key") },
+                                label = { Text("Consumer API Key") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
-                            TextButton(onClick = { viewModel.saveOpenSubtitlesApiKey(apiKeyDraft) }) { Text("Save") }
+                            TextButton(onClick = {
+                                viewModel.saveOpenSubtitlesApiKey(apiKeyDraft)
+                                if (apiKeyDraft.isNotBlank()) {
+                                    apiKeyDraft = ""
+                                    editingApiKey = false
+                                }
+                            }) { Text("Save") }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "API key configured (encrypted)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                TextButton(onClick = { editingApiKey = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                                    Text("Change Key", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TextButton(
+                                    onClick = { viewModel.saveOpenSubtitlesApiKey(""); editingApiKey = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                ) {
+                                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
                         }
                     }
                     OutlinedTextField(
@@ -1700,17 +1731,44 @@ fun VideoPlayerScreen(
                     if (subSearch.isDownloading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     LazyColumn(modifier = Modifier.height(200.dp)) {
                         items(subSearch.results) { item ->
+                            val primaryName = item.releaseName.ifBlank { item.fileName }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 3.dp)
                                     .clickable { viewModel.downloadAndAttachSubtitle(item) }
                             ) {
                                 Column(Modifier.padding(10.dp)) {
-                                    Text(item.releaseName.ifBlank { item.fileName }, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("${item.language.uppercase()} • ${item.format} • ${item.downloadCount} downloads", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(
+                                        text = primaryName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                    if (item.fileName.isNotBlank() && item.fileName != primaryName) {
+                                        Text(
+                                            text = item.fileName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .basicMarquee(iterations = Int.MAX_VALUE)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${item.language.uppercase()} • ${item.format} • ${item.downloadCount} downloads",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }

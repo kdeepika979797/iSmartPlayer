@@ -69,15 +69,16 @@ class OpenSubtitlesRepository @Inject constructor(
             }
 
             val movieHash = videoUri?.let { computeOpenSubtitlesHash(it) }
+            // Parameters MUST be in strict alphabetical order to avoid OpenSubtitles' HTTP 301 canonical redirect
             val urlBuilder = "$BASE_URL/subtitles".toHttpUrl().newBuilder()
-            if (query.isNotBlank()) {
-                urlBuilder.addQueryParameter("query", query.trim())
-            }
             if (language.isNotBlank() && language != "all") {
-                urlBuilder.addQueryParameter("languages", language.lowercase())
+                urlBuilder.addQueryParameter("languages", language.trim().lowercase())
             }
             if (!movieHash.isNullOrBlank()) {
                 urlBuilder.addQueryParameter("moviehash", movieHash)
+            }
+            if (query.isNotBlank()) {
+                urlBuilder.addQueryParameter("query", query.trim().lowercase())
             }
             require(query.isNotBlank() || !movieHash.isNullOrBlank()) {
                 "Enter a movie or show title to search subtitles."
@@ -93,10 +94,19 @@ class OpenSubtitlesRepository @Inject constructor(
 
             okHttpClient.newCall(request).execute().use { response ->
                 check(response.isSuccessful) {
+                    val detail = extractErrorDetail(response.body?.string().orEmpty())
                     when (response.code) {
-                        401, 403 -> "OpenSubtitles rejected the API key. Check your key in Subtitle Settings."
+                        401, 403 -> {
+                            val suffix = if (detail.isNotBlank()) " ($detail)" else ""
+                            if (detail.contains("user-agent", ignoreCase = true)) {
+                                "OpenSubtitles blocked the User-Agent (HTTP ${response.code}$suffix)."
+                            } else {
+                                "OpenSubtitles rejected the API key (HTTP ${response.code}$suffix). Use the Consumer API key from opensubtitles.com/consumers (not your password)."
+                            }
+                        }
+                        406 -> "OpenSubtitles request format rejected (HTTP 406${if (detail.isNotBlank()) ": $detail" else ""})."
                         429 -> "OpenSubtitles rate limit reached. Please retry in a minute."
-                        else -> "Subtitle search failed (HTTP ${response.code})."
+                        else -> "Subtitle search failed (HTTP ${response.code}${if (detail.isNotBlank()) ": $detail" else ""})."
                     }
                 }
                 val body = response.body?.string().orEmpty()
@@ -139,7 +149,11 @@ class OpenSubtitlesRepository @Inject constructor(
                 .build()
 
             val directLink = okHttpClient.newCall(downloadLinkRequest).execute().use { response ->
-                check(response.isSuccessful) { "Failed to obtain subtitle download link (HTTP ${response.code})." }
+                check(response.isSuccessful) {
+                    val detail = extractErrorDetail(response.body?.string().orEmpty())
+                    val suffix = if (detail.isNotBlank()) " ($detail)" else ""
+                    "Failed to obtain subtitle download link (HTTP ${response.code}$suffix)."
+                }
                 val body = response.body?.string().orEmpty()
                 json.decodeFromString(DownloadResponse.serializer(), body).link
             }
@@ -180,12 +194,25 @@ class OpenSubtitlesRepository @Inject constructor(
         !credentialStore.getSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API).isNullOrBlank()
 
     override fun saveApiKey(apiKey: String) {
-        credentialStore.saveSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API, apiKey.trim())
+        val cleaned = apiKey
+            .replace("\r", "")
+            .replace("\n", "")
+            .trim()
+            .trim('"', '\'')
+            .trim()
+        credentialStore.saveSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API, cleaned)
     }
 
     override fun getMaskedApiKey(): String {
         val key = credentialStore.getSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API) ?: return ""
         return if (key.length <= 6) "••••••" else "${key.take(3)}••••••${key.takeLast(3)}"
+    }
+
+    private fun extractErrorDetail(body: String): String {
+        if (body.isBlank()) return ""
+        val parsed = runCatching { json.decodeFromString(ApiErrorBody.serializer(), body) }.getOrNull()
+        return parsed?.message?.ifBlank { parsed.error }.orEmpty().ifBlank { parsed?.error.orEmpty() }
+            .ifBlank { body.replace(Regex("\\s+"), " ").take(120) }
     }
 
     /**
@@ -252,6 +279,9 @@ class OpenSubtitlesRepository @Inject constructor(
 
     @Serializable
     private data class DownloadResponse(val link: String = "")
+
+    @Serializable
+    private data class ApiErrorBody(val message: String = "", val error: String = "")
 
     companion object {
         private const val BASE_URL = "https://api.opensubtitles.com/api/v1"

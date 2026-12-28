@@ -6,7 +6,8 @@ data class HlsSegment(
     val url: String,
     val keyUrl: String? = null,
     val keyIvHex: String? = null,
-    val sequenceNumber: Long = 0L
+    val sequenceNumber: Long = 0L,
+    val durationSec: Double = 0.0
 )
 
 data class HlsVariant(
@@ -47,6 +48,7 @@ object HlsPlaylistParser {
         val isLive = lines.none { it == "#EXT-X-ENDLIST" }
         var isDrm = false
         var sequence = 0L
+        var pendingDurationSec = 0.0
         var currentKeyUrl: String? = null
         var currentKeyIvHex: String? = null
         var initSegmentUrl: String? = null
@@ -54,6 +56,9 @@ object HlsPlaylistParser {
 
         for (line in lines) {
             when {
+                line.startsWith("#EXTINF:") -> {
+                    pendingDurationSec = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
+                }
                 line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
                     sequence = line.substringAfter(':').trim().toLongOrNull() ?: sequence
                 }
@@ -91,8 +96,10 @@ object HlsPlaylistParser {
                         url = resolveUrl(baseUrl, line),
                         keyUrl = currentKeyUrl,
                         keyIvHex = currentKeyIvHex,
-                        sequenceNumber = sequence
+                        sequenceNumber = sequence,
+                        durationSec = pendingDurationSec
                     )
+                    pendingDurationSec = 0.0
                     sequence++
                 }
             }

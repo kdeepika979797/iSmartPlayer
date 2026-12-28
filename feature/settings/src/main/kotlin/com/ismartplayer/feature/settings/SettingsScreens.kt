@@ -439,8 +439,18 @@ fun SubtitleSettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("Enter OpenSubtitles.com API Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Button(onClick = { viewModel.saveOpenSubtitlesApiKey(apiKey); apiKey = "" }, modifier = Modifier.fillMaxWidth()) { Text("Save Key") }
+                    Text(
+                        "How to get a free key: sign in at opensubtitles.com → Profile → API Consumers → Create Consumer → copy the generated API Key (not your account password).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(apiKey, { apiKey = it }, label = { Text("Enter OpenSubtitles.com Consumer API Key") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { viewModel.saveOpenSubtitlesApiKey(apiKey); apiKey = "" }, modifier = Modifier.weight(1f)) { Text("Save Key") }
+                        if (viewModel.maskedApiKey().isNotBlank()) {
+                            OutlinedButton(onClick = { viewModel.saveOpenSubtitlesApiKey(""); apiKey = "" }) { Text("Clear") }
+                        }
+                    }
                 }
             }
         }

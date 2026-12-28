@@ -4,6 +4,7 @@ import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -70,6 +73,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -442,7 +446,9 @@ fun MusicPlayerScreen(
     val state by viewModel.engineHolder.uiState.collectAsStateWithLifecycle()
     val current = state.currentItem
     var showQueue by remember { mutableStateOf(false) }
-    var showLyrics by remember { mutableStateOf(false) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
+    val showLyrics = pagerState.currentPage == 1
 
     val lyricsPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -454,7 +460,7 @@ fun MusicPlayerScreen(
                 }
             }.getOrNull()
             viewModel.engineHolder.loadExternalLyricsUri(uri, displayName)
-            showLyrics = true
+            coroutineScope.launch { pagerState.animateScrollToPage(1) }
         }
     }
 
@@ -474,7 +480,10 @@ fun MusicPlayerScreen(
                 },
                 title = { Text("Now Playing", style = MaterialTheme.typography.titleMedium) },
                 actions = {
-                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                    IconButton(onClick = {
+                        val target = if (pagerState.currentPage == 1) 0 else 1
+                        coroutineScope.launch { pagerState.animateScrollToPage(target) }
+                    }) {
                         Icon(
                             Icons.Rounded.Lyrics,
                             "Lyrics",
@@ -498,17 +507,16 @@ fun MusicPlayerScreen(
                 .padding(padding)
                 .padding(horizontal = 24.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AnimatedContent(
-                targetState = showLyrics,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
+            HorizontalPager(
+                state = pagerState,
+                pageSpacing = 16.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                label = "artworkLyricsSwitch"
-            ) { showingLyrics ->
-                if (showingLyrics) {
+                    .weight(1f)
+            ) { page ->
+                if (page == 1) {
                     val artistHint = remember(current?.subtitle) {
                         com.ismartplayer.playback.lyrics.LyricsLoader.parseArtistAndAlbum(current?.subtitle).first
                     }
@@ -532,6 +540,7 @@ fun MusicPlayerScreen(
                         onSelectCandidate = viewModel.engineHolder::selectLyricsCandidate,
                         onClearSearch = viewModel.engineHolder::clearLyricsSearch,
                         onReloadOffline = { viewModel.engineHolder.loadLyricsForCurrent(force = true) },
+                        onRemoveLyrics = viewModel.engineHolder::removeLyrics,
                         onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
                         onResetOffset = viewModel.engineHolder::resetLyricsOffset,
                         modifier = Modifier.fillMaxSize()
@@ -543,20 +552,18 @@ fun MusicPlayerScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(0.86f)
+                                .fillMaxWidth(0.88f)
                                 .aspectRatio(1f)
                                 .clip(MaterialTheme.shapes.extraLarge)
-                                .background(
-                                    Brush.linearGradient(
-                                        listOf(
-                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f)
-                                        )
-                                    )
-                                )
-                                .clickable { showLyrics = true },
+                                .clickable {
+                                    coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                },
                             contentAlignment = Alignment.Center
                         ) {
+                            DefaultMusicArtwork(
+                                isPlaying = state.isPlaying,
+                                modifier = Modifier.fillMaxSize()
+                            )
                             if (!current?.artworkUri.isNullOrBlank()) {
                                 AsyncImage(
                                     model = current?.artworkUri,
@@ -564,11 +571,33 @@ fun MusicPlayerScreen(
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
-                                Icon(Icons.Rounded.MusicNote, null, tint = Color.White, modifier = Modifier.size(96.dp))
                             }
                         }
                     }
+                }
+            }
+
+            // Swipe indicator pill (Artwork ↔ Lyrics)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(2) { index ->
+                    val active = pagerState.currentPage == index
+                    val dotWidth by animateDpAsState(if (active) 20.dp else 6.dp, label = "pagerDotW")
+                    Box(
+                        modifier = Modifier
+                            .height(6.dp)
+                            .width(dotWidth)
+                            .clip(CircleShape)
+                            .background(
+                                if (active) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                            )
+                            .clickable {
+                                coroutineScope.launch { pagerState.animateScrollToPage(index) }
+                            }
+                    )
                 }
             }
 
@@ -593,8 +622,8 @@ fun MusicPlayerScreen(
                         state.lyrics!!.isSynced && state.activeLyricIndex in state.lyrics!!.lines.indices ->
                             state.lyrics!!.lines[state.activeLyricIndex].text.ifBlank { "♪  ♪  ♪" }
                         state.lyrics!!.lines.isNotEmpty() ->
-                            state.lyrics!!.lines.firstOrNull { it.text.isNotBlank() }?.text ?: "Tap to view lyrics"
-                        else -> "Tap to view lyrics"
+                            state.lyrics!!.lines.firstOrNull { it.text.isNotBlank() }?.text ?: "Swipe for lyrics"
+                        else -> "Swipe for lyrics"
                     }
                     Spacer(Modifier.height(8.dp))
                     Surface(
@@ -604,7 +633,9 @@ fun MusicPlayerScreen(
                         border = themeCardBorder(selected = false),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .clickable { showLyrics = true }
+                            .clickable {
+                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                            }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),

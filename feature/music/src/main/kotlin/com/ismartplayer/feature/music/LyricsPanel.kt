@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.Refresh
@@ -84,6 +85,7 @@ fun LyricsPanel(
     onSelectCandidate: (LyricsCandidate) -> Unit,
     onClearSearch: () -> Unit,
     onReloadOffline: () -> Unit,
+    onRemoveLyrics: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
     modifier: Modifier = Modifier
@@ -137,7 +139,7 @@ fun LyricsPanel(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = { showSearchDialog = true }, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Search,
                             contentDescription = "Search LRCLIB manually",
@@ -145,7 +147,7 @@ fun LyricsPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onPickFile, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onPickFile, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = "Load .lrc or .txt file",
@@ -153,7 +155,7 @@ fun LyricsPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onFetchOnline, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onFetchOnline, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.CloudDownload,
                             contentDescription = "Quick download from LRCLIB",
@@ -161,13 +163,23 @@ fun LyricsPanel(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                    IconButton(onClick = onReloadOffline, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onReloadOffline, modifier = Modifier.size(32.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = "Reload local lyrics",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                    if (lyrics != null) {
+                        IconButton(onClick = onRemoveLyrics, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Remove lyrics",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }

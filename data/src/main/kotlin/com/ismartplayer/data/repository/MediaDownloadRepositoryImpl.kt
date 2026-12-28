@@ -482,7 +482,10 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                     out.flush()
                 }
             }
-            return StagedDownload(partFile, written, 0, 0, finalFileName, finalMime)
+            if (!isAudio && chosenExt.equals("mp4", ignoreCase = true)) {
+                SegmentToMp4Remuxer.repairIfTruncatedDuration(partFile, stagingDir)
+            }
+            return StagedDownload(partFile, partFile.length(), 0, 0, finalFileName, finalMime)
         }
     }
 
@@ -516,56 +519,100 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         }
 
         val isFmp4 = parsed.initSegmentUrl != null
-        val ext = if (isFmp4) (if (isAudio) "m4a" else "mp4") else "ts"
-        val finalFileName = if (startSegmentIndex > 0 && entity.fileName.isNotBlank()) entity.fileName else buildUniqueFileName(entity.title, mediaUrl, ext)
-        val finalMime = if (isFmp4) (if (isAudio) "audio/mp4" else "video/mp4") else "video/mp2t"
+        val rawExt = if (isFmp4) (if (isAudio) "m4a" else "mp4") else "ts"
+        val mp4Ext = if (isAudio) "m4a" else "mp4"
+        val mp4Mime = if (isAudio) "audio/mp4" else "video/mp4"
+        val rawMime = if (isFmp4) mp4Mime else "video/mp2t"
+        val baseTitle = if (startSegmentIndex > 0 && entity.fileName.isNotBlank()) {
+            Formatters.stripExtension(entity.fileName)
+        } else {
+            Formatters.stripExtension(buildUniqueFileName(entity.title, mediaUrl, mp4Ext))
+        }
+        val mp4FileName = "$baseTitle.$mp4Ext"
+        val rawFileName = "$baseTitle.$rawExt"
 
+        val segDir = hlsSegmentsDirFor(entity.id).apply { mkdirs() }
+        val initFile = if (isFmp4) File(segDir, "init.seg") else null
         val totalSegments = parsed.segments.size
         val resumeIndex = startSegmentIndex.coerceIn(0, totalSegments)
-        val append = resumeIndex > 0 && partFile.exists()
-        var written = if (append) partFile.length() else 0L
+        var written = 0L
+
+        if (initFile != null) {
+            if (!initFile.exists() || initFile.length() == 0L) {
+                coroutineContext.ensureActive()
+                val initBytes = fetchBytes(parsed.initSegmentUrl!!, creds)
+                initFile.writeBytes(initBytes)
+            }
+            written += initFile.length()
+        }
+
+        val segmentFiles = ArrayList<File>(totalSegments)
         var sampleBytes = written
         var sampleTimeMs = System.currentTimeMillis()
         var lastNotifyMs = 0L
 
-        FileOutputStream(partFile, append).use { out ->
-            if (!append) {
-                parsed.initSegmentUrl?.let { initUrl ->
-                    coroutineContext.ensureActive()
-                    val initBytes = fetchBytes(initUrl, creds)
-                    out.write(initBytes)
-                    written += initBytes.size
-                }
+        for (idx in 0 until totalSegments) {
+            val segFile = File(segDir, String.format(Locale.US, "seg_%05d.seg", idx))
+            segmentFiles.add(segFile)
+            if (idx < resumeIndex && segFile.exists() && segFile.length() > 0L) {
+                written += segFile.length()
+                continue
             }
+            coroutineContext.ensureActive()
+            val seg = parsed.segments[idx]
+            val raw = fetchBytes(seg.url, creds)
+            val payload = if (seg.keyUrl != null) {
+                val key = hlsKeyCache.getOrPut(seg.keyUrl) { fetchBytes(seg.keyUrl, creds) }
+                decryptAes128(raw, key, HlsPlaylistParser.buildIvBytes(seg.keyIvHex, seg.sequenceNumber))
+            } else {
+                raw
+            }
+            segFile.writeBytes(payload)
+            written += payload.size
 
-            for (idx in resumeIndex until totalSegments) {
-                coroutineContext.ensureActive()
-                val seg = parsed.segments[idx]
-                val raw = fetchBytes(seg.url, creds)
-                val payload = if (seg.keyUrl != null) {
-                    val key = hlsKeyCache.getOrPut(seg.keyUrl) { fetchBytes(seg.keyUrl, creds) }
-                    decryptAes128(raw, key, HlsPlaylistParser.buildIvBytes(seg.keyIvHex, seg.sequenceNumber))
-                } else {
-                    raw
-                }
-                out.write(payload)
-                written += payload.size
+            val doneCount = idx + 1
+            val now = System.currentTimeMillis()
+            if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneCount == totalSegments) {
+                val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                val speed = ((written - sampleBytes) * 1000L) / dt
+                sampleBytes = written
+                sampleTimeMs = now
+                lastNotifyMs = now
+                updateProgressAndNotify(entity, written, -1L, doneCount, totalSegments, mp4FileName, mp4Mime, speed)
+            }
+        }
 
-                val doneCount = idx + 1
-                val now = System.currentTimeMillis()
-                if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneCount == totalSegments) {
-                    val dt = (now - sampleTimeMs).coerceAtLeast(1L)
-                    val speed = ((written - sampleBytes) * 1000L) / dt
-                    sampleBytes = written
-                    sampleTimeMs = now
-                    lastNotifyMs = now
-                    updateProgressAndNotify(entity, written, -1L, doneCount, totalSegments, finalFileName, finalMime, speed)
+        // Remux segments into a standard indexed MP4 with monotonic timestamps so duration and seeking work everywhere.
+        notifyProgress(entity.id, entity.title, "Finalizing MP4 container & seek index…", totalSegments, totalSegments, indeterminate = true)
+        val remuxedOk = runCatching {
+            SegmentToMp4Remuxer.remuxSegmentsToMp4(
+                initFile = initFile,
+                segmentFiles = segmentFiles,
+                outputMp4 = partFile,
+                scratchDir = segDir
+            )
+        }.isSuccess
+
+        if (remuxedOk && partFile.exists() && partFile.length() > 0L) {
+            return StagedDownload(partFile, partFile.length(), totalSegments, totalSegments, mp4FileName, mp4Mime)
+        }
+
+        // Fallback if device MediaMuxer does not support a track codec (e.g. AC-3/DTS/MP2): concatenate raw segments.
+        var concatBytes = 0L
+        FileOutputStream(partFile, false).use { out ->
+            initFile?.takeIf { it.exists() }?.inputStream()?.use {
+                concatBytes += it.copyTo(out, BUFFER_SIZE)
+            }
+            for (segFile in segmentFiles) {
+                if (segFile.exists()) {
+                    segFile.inputStream().use {
+                        concatBytes += it.copyTo(out, BUFFER_SIZE)
+                    }
                 }
             }
             out.flush()
         }
-
-        return StagedDownload(partFile, written, totalSegments, totalSegments, finalFileName, finalMime)
+        return StagedDownload(partFile, concatBytes, totalSegments, totalSegments, rawFileName, rawMime)
     }
 
     private suspend fun downloadDashVod(
@@ -595,102 +642,65 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         val finalFileName = buildUniqueFileName(entity.title, manifestUrl, ext)
         val finalMime = if (ext == "m4a") "audio/mp4" else "video/mp4"
 
-        suspend fun downloadTrack(track: DashTrackPlan, outFile: File) {
-            FileOutputStream(outFile, false).use { out ->
-                track.initUrl?.let { init ->
-                    coroutineContext.ensureActive()
-                    val initBytes = fetchBytes(init, creds)
-                    out.write(initBytes)
-                    written += initBytes.size
-                }
-                for (segUrl in track.mediaUrls) {
-                    coroutineContext.ensureActive()
-                    val bytes = fetchBytes(segUrl, creds)
-                    out.write(bytes)
-                    written += bytes.size
-                    doneSteps++
-                    val now = System.currentTimeMillis()
-                    if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneSteps == totalSteps) {
-                        val dt = (now - sampleTimeMs).coerceAtLeast(1L)
-                        val speed = ((written - sampleBytes) * 1000L) / dt
-                        sampleBytes = written
-                        sampleTimeMs = now
-                        lastNotifyMs = now
-                        updateProgressAndNotify(entity, written, -1L, doneSteps, totalSteps, finalFileName, finalMime, speed)
-                    }
-                }
-                out.flush()
+        val segDir = hlsSegmentsDirFor(entity.id).apply { mkdirs() }
+
+        suspend fun downloadTrackSegments(track: DashTrackPlan, prefix: String): Pair<File?, List<File>> {
+            val initFile = track.initUrl?.let { init ->
+                coroutineContext.ensureActive()
+                val f = File(segDir, "${prefix}_init.seg")
+                val initBytes = fetchBytes(init, creds)
+                f.writeBytes(initBytes)
+                written += initBytes.size
+                f
             }
+            val segFiles = ArrayList<File>(track.mediaUrls.size)
+            track.mediaUrls.forEachIndexed { idx, segUrl ->
+                coroutineContext.ensureActive()
+                val f = File(segDir, String.format(Locale.US, "%s_%05d.seg", prefix, idx))
+                val bytes = fetchBytes(segUrl, creds)
+                f.writeBytes(bytes)
+                segFiles.add(f)
+                written += bytes.size
+                doneSteps++
+                val now = System.currentTimeMillis()
+                if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneSteps == totalSteps) {
+                    val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                    val speed = ((written - sampleBytes) * 1000L) / dt
+                    sampleBytes = written
+                    sampleTimeMs = now
+                    lastNotifyMs = now
+                    updateProgressAndNotify(entity, written, -1L, doneSteps, totalSteps, finalFileName, finalMime, speed)
+                }
+            }
+            return initFile to segFiles
         }
 
-        val videoFile = if (secondaryAudio != null) File(stagingDir, "${entity.id}.video.part") else partFile
-        downloadTrack(primary, videoFile)
+        val (vInit, vSegs) = downloadTrackSegments(primary, "v")
+        notifyProgress(entity.id, entity.title, "Finalizing MP4 container & seek index…", totalSteps, totalSteps, indeterminate = true)
 
         if (secondaryAudio != null) {
-            val audioFile = audioPartFileFor(entity.id)
-            downloadTrack(secondaryAudio, audioFile)
-            muxVideoAndAudio(videoFile, audioFile, partFile)
-            runCatching { videoFile.delete() }
-            runCatching { audioFile.delete() }
+            val (aInit, aSegs) = downloadTrackSegments(secondaryAudio, "a")
+            SegmentToMp4Remuxer.muxSeparateTrackSegments(vInit, vSegs, aInit, aSegs, partFile, segDir)
             return StagedDownload(partFile, partFile.length(), totalSteps, totalSteps, finalFileName, finalMime)
         }
 
-        return StagedDownload(partFile, written, totalSteps, totalSteps, finalFileName, finalMime)
-    }
-
-    private fun muxVideoAndAudio(videoFile: File, audioFile: File, outputFile: File) {
-        val muxer = MediaMuxer(outputFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        val vExtractor = MediaExtractor()
-        val aExtractor = MediaExtractor()
-        try {
-            vExtractor.setDataSource(videoFile.absolutePath)
-            aExtractor.setDataSource(audioFile.absolutePath)
-
-            val vIdx = (0 until vExtractor.trackCount).firstOrNull {
-                vExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-            } ?: throw IOException("DASH video track could not be extracted for muxing.")
-            val aIdx = (0 until aExtractor.trackCount).firstOrNull {
-                aExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-            }
-
-            vExtractor.selectTrack(vIdx)
-            val muxVTrack = muxer.addTrack(vExtractor.getTrackFormat(vIdx))
-            val muxATrack = if (aIdx != null) {
-                aExtractor.selectTrack(aIdx)
-                runCatching { muxer.addTrack(aExtractor.getTrackFormat(aIdx)) }.getOrNull()
-            } else null
-
-            muxer.start()
-            val buf = ByteBuffer.allocate(1024 * 1024)
-            val info = MediaCodec.BufferInfo()
-
-            fun pump(extractor: MediaExtractor, targetTrack: Int) {
-                while (true) {
-                    val sampleSize = extractor.readSampleData(buf, 0)
-                    if (sampleSize < 0) break
-                    info.offset = 0
-                    info.size = sampleSize
-                    info.presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
-                    info.flags = extractor.sampleFlags
-                    muxer.writeSampleData(targetTrack, buf, info)
-                    extractor.advance()
-                }
-            }
-
-            pump(vExtractor, muxVTrack)
-            if (muxATrack != null) {
-                pump(aExtractor, muxATrack)
-            }
-            muxer.stop()
-        } catch (e: Exception) {
-            // If muxing fails due to codec incompatibility, keep video track cleanly rather than failing completely
-            if (outputFile.exists()) outputFile.delete()
-            throw IOException("Could not mux DASH video and audio tracks (${e.message ?: "unsupported codec"}).")
-        } finally {
-            runCatching { vExtractor.release() }
-            runCatching { aExtractor.release() }
-            runCatching { muxer.release() }
+        val remuxedOk = runCatching {
+            SegmentToMp4Remuxer.remuxSegmentsToMp4(vInit, vSegs, partFile, segDir)
+        }.isSuccess
+        if (remuxedOk && partFile.exists() && partFile.length() > 0L) {
+            return StagedDownload(partFile, partFile.length(), totalSteps, totalSteps, finalFileName, finalMime)
         }
+
+        // Raw fallback for unsupported single-track codecs
+        var concatBytes = 0L
+        FileOutputStream(partFile, false).use { out ->
+            vInit?.takeIf { it.exists() }?.inputStream()?.use { concatBytes += it.copyTo(out, BUFFER_SIZE) }
+            for (seg in vSegs) {
+                if (seg.exists()) seg.inputStream().use { concatBytes += it.copyTo(out, BUFFER_SIZE) }
+            }
+            out.flush()
+        }
+        return StagedDownload(partFile, concatBytes, totalSteps, totalSteps, finalFileName, finalMime)
     }
 
     private suspend fun downloadSmb(
@@ -926,11 +936,13 @@ class MediaDownloadRepositoryImpl @Inject constructor(
     private fun partFileFor(id: String) = File(stagingDir, "$id.part")
     private fun audioPartFileFor(id: String) = File(stagingDir, "$id.audio.part")
     private fun variantMetaFile(id: String) = File(stagingDir, "$id.variant")
+    private fun hlsSegmentsDirFor(id: String) = File(stagingDir, "${id}_segs")
 
     private fun cleanupStagingFiles(id: String, keepVariantMeta: Boolean) {
         runCatching { partFileFor(id).delete() }
         runCatching { File(stagingDir, "$id.video.part").delete() }
         runCatching { audioPartFileFor(id).delete() }
+        runCatching { hlsSegmentsDirFor(id).deleteRecursively() }
         if (!keepVariantMeta) runCatching { variantMetaFile(id).delete() }
     }
 

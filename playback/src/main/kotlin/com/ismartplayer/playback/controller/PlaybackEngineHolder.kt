@@ -1005,6 +1005,29 @@ class PlaybackEngineHolder @Inject constructor(
         }
     }
 
+    fun removeLyrics() {
+        val currentUri = _uiState.value.currentItem?.uri
+        lyricsJob?.cancel()
+        if (currentUri != null) {
+            // Keep lyricsLoadedForUri set so reopening Now Playing does not immediately re-extract removed lyrics.
+            lyricsLoadedForUri = currentUri
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    LyricsLoader.deleteCachedLyrics(context, currentUri)
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                lyrics = null,
+                lyricsLoading = false,
+                lyricsError = null,
+                lyricsOffsetMs = 0L,
+                activeLyricIndex = -1
+            )
+        }
+    }
+
     fun clearLyrics() {
         lyricsJob?.cancel()
         lyricsLoadedForUri = null
