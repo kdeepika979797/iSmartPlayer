@@ -57,4 +57,28 @@ class DashManifestParserTest {
         """.trimIndent()
         assertThat(DashManifestParser.parse(drmMpd, "https://example.com/drm.mpd").isDrmProtected).isTrue()
     }
+
+    @Test
+    fun `detects audio representation from codecs when contentType is absent`() {
+        val mpd = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <MPD type="static" mediaPresentationDuration="PT8S">
+              <Period>
+                <AdaptationSet mimeType="video/mp4">
+                  <SegmentTemplate timescale="1000" duration="4000" startNumber="1" media="v_${'$'}Number${'$'}.m4s" />
+                  <Representation id="v1" bandwidth="3000000" codecs="avc1.640028" />
+                </AdaptationSet>
+                <AdaptationSet>
+                  <SegmentTemplate timescale="1000" duration="4000" startNumber="1" media="a_${'$'}Number${'$'}.m4s" />
+                  <Representation id="a1" bandwidth="128000" codecs="mp4a.40.2" />
+                </AdaptationSet>
+              </Period>
+            </MPD>
+        """.trimIndent()
+
+        val plan = DashManifestParser.parse(mpd, "https://example.com/dash/manifest.mpd")
+        assertThat(plan.videoTrack?.representationId).isEqualTo("v1")
+        assertThat(plan.audioTrack?.representationId).isEqualTo("a1")
+        assertThat(plan.audioTrack?.mediaUrls).hasSize(2)
+    }
 }

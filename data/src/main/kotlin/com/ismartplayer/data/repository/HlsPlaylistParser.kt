@@ -10,38 +10,77 @@ data class HlsSegment(
     val durationSec: Double = 0.0
 )
 
+data class HlsAudioRendition(
+    val groupId: String,
+    val name: String,
+    val language: String = "",
+    val url: String? = null,
+    val isDefault: Boolean = false,
+    val isAutoSelect: Boolean = false
+)
+
 data class HlsVariant(
     val url: String,
     val bandwidthBps: Long = 0L,
     val resolution: String = "",
     val codecs: String = "",
-    val label: String = ""
-)
+    val label: String = "",
+    val audioGroupId: String = "",
+    val audioUrl: String? = null
+) {
+    val isAudioOnly: Boolean
+        get() = resolution.isBlank() && isAudioOnlyCodecs(codecs)
+}
 
 data class HlsMediaPlaylist(
     val isMaster: Boolean,
     val bestVariantUrl: String? = null,
     val variants: List<HlsVariant> = emptyList(),
+    val audioRenditions: List<HlsAudioRendition> = emptyList(),
+    val defaultAudioUrl: String? = null,
     val isLive: Boolean = false,
     val isDrmProtected: Boolean = false,
     val initSegmentUrl: String? = null,
     val segments: List<HlsSegment> = emptyList()
-)
+) {
+    fun bestVideoVariant(): HlsVariant? =
+        variants.firstOrNull { !it.isAudioOnly } ?: variants.firstOrNull()
+}
+
+private val AUDIO_CODEC_PREFIXES = listOf("mp4a", "ac-3", "ec-3", "ac-4", "opus", "vorbis", "flac", "mp3", "alac", "dts")
+private val VIDEO_CODEC_PREFIXES = listOf("avc", "hvc", "hev", "av01", "vp08", "vp8", "vp09", "vp9", "mp4v", "dvh", "dva")
+
+private fun isAudioOnlyCodecs(codecs: String): Boolean {
+    if (codecs.isBlank()) return false
+    val parts = codecs.lowercase(java.util.Locale.ROOT)
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (parts.isEmpty()) return false
+    val hasAudio = parts.any { p -> AUDIO_CODEC_PREFIXES.any { p.startsWith(it) } }
+    val hasVideo = parts.any { p -> VIDEO_CODEC_PREFIXES.any { p.startsWith(it) } }
+    return hasAudio && !hasVideo
+}
 
 object HlsPlaylistParser {
 
     fun parse(playlistText: String, baseUrl: String): HlsMediaPlaylist {
-        val lines = playlistText.lineSequence()
+        val lines = playlistText.removePrefix("\uFEFF").lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toList()
 
         if (lines.any { it.startsWith("#EXT-X-STREAM-INF:") }) {
-            val variants = parseMasterVariants(lines, baseUrl)
+            val audioRenditions = parseAudioRenditions(lines, baseUrl)
+            val variants = parseMasterVariants(lines, baseUrl, audioRenditions)
+            val defaultAudioUrl = pickBestAudioUrl(audioRenditions.filter { !it.url.isNullOrBlank() })
+            val bestVideo = variants.firstOrNull { !it.isAudioOnly } ?: variants.firstOrNull()
             return HlsMediaPlaylist(
                 isMaster = true,
-                bestVariantUrl = variants.firstOrNull()?.url,
-                variants = variants
+                bestVariantUrl = bestVideo?.url,
+                variants = variants,
+                audioRenditions = audioRenditions,
+                defaultAudioUrl = defaultAudioUrl
             )
         }
 
@@ -114,8 +153,45 @@ object HlsPlaylistParser {
         )
     }
 
-    private fun parseMasterVariants(lines: List<String>, baseUrl: String): List<HlsVariant> {
+    private fun parseAudioRenditions(lines: List<String>, baseUrl: String): List<HlsAudioRendition> {
+        val result = mutableListOf<HlsAudioRendition>()
+        for (line in lines) {
+            if (!line.startsWith("#EXT-X-MEDIA:")) continue
+            val type = extractAttr(line, "TYPE")?.uppercase().orEmpty()
+            if (type != "AUDIO") continue
+            val groupId = extractQuotedAttr(line, "GROUP-ID").orEmpty()
+            if (groupId.isBlank()) continue
+            val name = extractQuotedAttr(line, "NAME").orEmpty()
+            val language = extractQuotedAttr(line, "LANGUAGE").orEmpty()
+            val uriAttr = extractQuotedAttr(line, "URI")?.takeIf { it.isNotBlank() }
+            val isDefault = extractAttr(line, "DEFAULT").equals("YES", ignoreCase = true)
+            val isAutoSelect = extractAttr(line, "AUTOSELECT").equals("YES", ignoreCase = true)
+            result += HlsAudioRendition(
+                groupId = groupId,
+                name = name,
+                language = language,
+                url = uriAttr?.let { resolveUrl(baseUrl, it) },
+                isDefault = isDefault,
+                isAutoSelect = isAutoSelect
+            )
+        }
+        return result
+    }
+
+    private fun pickBestAudioUrl(candidates: List<HlsAudioRendition>): String? {
+        if (candidates.isEmpty()) return null
+        return candidates.firstOrNull { it.isDefault && !it.url.isNullOrBlank() }?.url
+            ?: candidates.firstOrNull { it.isAutoSelect && !it.url.isNullOrBlank() }?.url
+            ?: candidates.firstOrNull { !it.url.isNullOrBlank() }?.url
+    }
+
+    private fun parseMasterVariants(
+        lines: List<String>,
+        baseUrl: String,
+        audioRenditions: List<HlsAudioRendition>
+    ): List<HlsVariant> {
         val result = mutableListOf<HlsVariant>()
+        val allExternalAudio = audioRenditions.filter { !it.url.isNullOrBlank() }
         var i = 0
         while (i < lines.size) {
             val line = lines[i]
@@ -125,13 +201,30 @@ object HlsPlaylistParser {
                     ?: 0L
                 val resolution = extractAttr(line, "RESOLUTION").orEmpty()
                 val codecs = extractQuotedAttr(line, "CODECS").orEmpty()
+                val audioGroupId = extractQuotedAttr(line, "AUDIO").orEmpty()
                 val nextUrl = lines.subList(i + 1, lines.size).firstOrNull { !it.startsWith("#") }
                 if (nextUrl != null) {
                     val resolved = resolveUrl(baseUrl, nextUrl)
+                    val matchedAudioUrl = when {
+                        audioGroupId.isNotBlank() -> {
+                            val groupItems = audioRenditions.filter { it.groupId == audioGroupId }
+                            pickBestAudioUrl(groupItems)
+                        }
+                        codecs.isNotBlank() &&
+                            !isAudioOnlyCodecs(codecs) &&
+                            codecs.lowercase(java.util.Locale.ROOT).split(',').none { p ->
+                                val trimmed = p.trim()
+                                AUDIO_CODEC_PREFIXES.any { trimmed.startsWith(it) }
+                            } -> {
+                            pickBestAudioUrl(allExternalAudio)
+                        }
+                        else -> null
+                    }
                     val heightPart = resolution.substringAfter('x', "").toIntOrNull()
                     val resLabel = when {
                         heightPart != null && heightPart > 0 -> "${heightPart}p"
                         resolution.isNotBlank() -> resolution
+                        isAudioOnlyCodecs(codecs) -> "Audio"
                         else -> "Stream"
                     }
                     val bwLabel = when {
@@ -145,27 +238,30 @@ object HlsPlaylistParser {
                         bandwidthBps = bw,
                         resolution = resolution,
                         codecs = codecs,
-                        label = label
+                        label = label,
+                        audioGroupId = audioGroupId,
+                        audioUrl = matchedAudioUrl
                     )
                 }
             }
             i++
         }
-        return result.distinctBy { it.url }.sortedByDescending { it.bandwidthBps }
+        return result.distinctBy { it.url }
+            .sortedWith(compareBy<HlsVariant> { it.isAudioOnly }.thenByDescending { it.bandwidthBps })
     }
 
     fun resolveUrl(baseUrl: String, reference: String): String =
         runCatching { URI(baseUrl).resolve(reference).toString() }.getOrDefault(reference)
 
     fun extractQuotedAttr(line: String, key: String): String? {
-        val regex = Regex("\\b$key=\"([^\"]*)\"")
+        val regex = Regex("(?<![A-Za-z0-9_-])${Regex.escape(key)}=\"([^\"]*)\"")
         return regex.find(line)?.groupValues?.getOrNull(1)
     }
 
     fun extractAttr(line: String, key: String): String? {
         val quoted = extractQuotedAttr(line, key)
         if (quoted != null) return quoted
-        val regex = Regex("""\b$key=([^,\s]+)""")
+        val regex = Regex("""(?<![A-Za-z0-9_-])${Regex.escape(key)}=([^,\s]+)""")
         return regex.find(line)?.groupValues?.getOrNull(1)
     }
 

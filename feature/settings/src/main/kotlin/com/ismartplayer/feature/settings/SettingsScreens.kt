@@ -109,7 +109,17 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun includeFolder(path: String) {
-        viewModelScope.launch { mediaRepository.includeFolder(path) }
+        viewModelScope.launch {
+            mediaRepository.includeFolder(path)
+            val res = mediaRepository.scanDeviceMedia(prefs.value.showHiddenFolders)
+            val name = com.ismartplayer.domain.model.FolderHierarchy.displayName(path)
+            message.value = when (res) {
+                is com.ismartplayer.core.common.result.AppResult.Success ->
+                    "Restored \"$name\" (${res.data.folderCount} folders)"
+                is com.ismartplayer.core.common.result.AppResult.Error ->
+                    "Restored \"$name\", rescan failed: ${res.message}"
+            }
+        }
     }
 
     fun clearCache() {

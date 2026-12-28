@@ -95,4 +95,63 @@ class HlsPlaylistParserTest {
         assertThat(MediaFormats.isDashStreamUri("https://example.com/manifest.mpd")).isTrue()
         assertThat(MediaFormats.isRtspStreamUri("rtsp://cam.local/live")).isTrue()
     }
+
+    @Test
+    fun parsesSeparateAudioRenditionsAndBindsDefaultAudioToVideoVariants() {
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="English",LANGUAGE="en",DEFAULT=NO,AUTOSELECT=YES,URI="audio/en.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aac",NAME="Hindi",LANGUAGE="hi",DEFAULT=YES,AUTOSELECT=YES,URI="audio/hi.m3u8"
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="surround",NAME="AC3",URI="audio/ac3.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=6000000,AVERAGE-BANDWIDTH=4200000,RESOLUTION=1920x1080,CODECS="avc1.640028",AUDIO="aac"
+            video/1080p.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS="mp4a.40.2"
+            audio/only.m3u8
+            #EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720,CODECS="avc1.4d401f",AUDIO="surround"
+            video/720p.m3u8
+        """.trimIndent()
+
+        val parsed = HlsPlaylistParser.parse(master, "https://cdn.example.com/movie/master.m3u8")
+        assertThat(parsed.isMaster).isTrue()
+        assertThat(parsed.audioRenditions).hasSize(3)
+        assertThat(parsed.defaultAudioUrl).isEqualTo("https://cdn.example.com/movie/audio/hi.m3u8")
+        assertThat(parsed.bestVariantUrl).isEqualTo("https://cdn.example.com/movie/video/1080p.m3u8")
+        val v1080 = parsed.variants.first { it.url.endsWith("1080p.m3u8") }
+        assertThat(v1080.bandwidthBps).isEqualTo(4200000L)
+        assertThat(v1080.audioUrl).isEqualTo("https://cdn.example.com/movie/audio/hi.m3u8")
+        val v720 = parsed.variants.first { it.url.endsWith("720p.m3u8") }
+        assertThat(v720.audioUrl).isEqualTo("https://cdn.example.com/movie/audio/ac3.m3u8")
+        assertThat(parsed.variants.last().isAudioOnly).isTrue()
+    }
+
+    @Test
+    fun fallsBackToAutoSelectOrExternalAudioForVideoOnlyCodecs() {
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="grp",NAME="Main",AUTOSELECT=YES,URI="a/main.m3u8"
+            #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,CODECS="avc1.4d401f"
+            v/720p.m3u8
+        """.trimIndent()
+
+        val parsed = HlsPlaylistParser.parse("\uFEFF$master", "https://cdn.example.com/m/master.m3u8")
+        assertThat(parsed.bestVideoVariant()?.audioUrl).isEqualTo("https://cdn.example.com/m/a/main.m3u8")
+    }
+
+    @Test
+    fun doesNotConfuseMuxedAudioGroupWithoutUriOrAverageBandwidth() {
+        val master = """
+            #EXTM3U
+            #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="muxed",NAME="Default",DEFAULT=YES
+            #EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1500000,BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="muxed"
+            prog.m3u8
+        """.trimIndent()
+
+        val parsed = HlsPlaylistParser.parse(master, "https://cdn.example.com/prog/master.m3u8")
+        assertThat(parsed.variants[0].audioUrl).isNull()
+        assertThat(parsed.variants[0].bandwidthBps).isEqualTo(1500000L)
+        assertThat(HlsPlaylistParser.extractAttr(
+            "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1500000,BANDWIDTH=2500000",
+            "BANDWIDTH"
+        )).isEqualTo("2500000")
+    }
 }

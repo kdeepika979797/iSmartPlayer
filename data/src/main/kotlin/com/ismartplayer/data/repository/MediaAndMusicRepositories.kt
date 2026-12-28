@@ -160,12 +160,28 @@ class MediaRepositoryImpl @Inject constructor(
         }
 
     override suspend fun excludeFolder(path: String, displayName: String) = withContext(ioDispatcher) {
-        folderDao.addExcludedFolder(ExcludedFolderEntity(path = path, displayName = displayName))
+        val norm = com.ismartplayer.domain.model.FolderHierarchy.normalizePath(path).ifEmpty { path }
+        folderDao.addExcludedFolder(ExcludedFolderEntity(path = norm, displayName = displayName))
         folderDao.setFolderExcluded(path, true)
+        folderDao.setFolderExcluded(norm, true)
+        folderDao.setFolderExcluded("$norm/", true)
     }
 
     override suspend fun includeFolder(path: String) = withContext(ioDispatcher) {
+        val targetNorm = com.ismartplayer.domain.model.FolderHierarchy.normalizePath(path)
         folderDao.removeExcludedFolder(path)
+        if (targetNorm.isNotEmpty()) {
+            folderDao.removeExcludedFolder(targetNorm)
+            folderDao.removeExcludedFolder("$targetNorm/")
+            folderDao.getExcludedPaths()
+                .filter {
+                    com.ismartplayer.domain.model.FolderHierarchy.normalizePath(it)
+                        .equals(targetNorm, ignoreCase = true)
+                }
+                .forEach { folderDao.removeExcludedFolder(it) }
+            folderDao.setFolderExcluded(targetNorm, false)
+            folderDao.setFolderExcluded("$targetNorm/", false)
+        }
         folderDao.setFolderExcluded(path, false)
     }
 

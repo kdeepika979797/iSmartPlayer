@@ -108,10 +108,10 @@ interface FolderDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addExcludedFolder(folder: ExcludedFolderEntity)
 
-    @Query("DELETE FROM excluded_folders WHERE path = :path")
+    @Query("DELETE FROM excluded_folders WHERE path = :path COLLATE NOCASE")
     suspend fun removeExcludedFolder(path: String)
 
-    @Query("UPDATE folders SET isExcluded = :excluded WHERE path = :path")
+    @Query("UPDATE folders SET isExcluded = :excluded WHERE path = :path COLLATE NOCASE")
     suspend fun setFolderExcluded(path: String, excluded: Boolean)
 
     @Query("DELETE FROM folders WHERE isSafTree = 0 AND id NOT IN (:validIds)")

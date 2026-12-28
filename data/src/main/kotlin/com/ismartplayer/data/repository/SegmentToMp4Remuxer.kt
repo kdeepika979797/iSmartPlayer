@@ -57,8 +57,49 @@ object SegmentToMp4Remuxer {
     private const val BUFFER_BYTES = 1024 * 1024
 
     /**
+     * Checks up to the first 3 non-empty segments to detect whether the stream already
+     * carries an embedded audio track.
+     */
+    fun hasAudioTrack(initFile: File?, segmentFiles: List<File>, scratchDir: File): Boolean {
+        val tempSeg = if (initFile != null && initFile.exists()) {
+            File(scratchDir, "probe_seg_${System.nanoTime()}.mp4")
+        } else null
+        try {
+            var checked = 0
+            for (seg in segmentFiles) {
+                if (!seg.exists() || seg.length() == 0L) continue
+                val sourceFile = if (tempSeg != null && initFile != null) {
+                    writeInitPlusSegment(initFile, seg, tempSeg)
+                    tempSeg
+                } else {
+                    seg
+                }
+                val extractor = MediaExtractor()
+                try {
+                    extractor.setDataSource(sourceFile.absolutePath)
+                    for (i in 0 until extractor.trackCount) {
+                        val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (mime.startsWith("audio/")) return true
+                    }
+                } catch (_: Exception) {
+                    // Continue probing next segment
+                } finally {
+                    runCatching { extractor.release() }
+                }
+                checked++
+                if (checked >= 3) break
+            }
+            return false
+        } finally {
+            runCatching { tempSeg?.delete() }
+        }
+    }
+
+    /**
      * Remuxes a single interleaved segment sequence (HLS `.ts`, HLS fMP4 `.m4s`, or single-track DASH)
      * into [outputMp4]. Returns the muxed duration in milliseconds.
+     * Throws [IOException] if an audio track exists in source segments but cannot be muxed or produces 0 samples,
+     * so callers can safely fall back to raw container concatenation without losing audio.
      */
     fun remuxSegmentsToMp4(
         initFile: File?,
@@ -72,16 +113,70 @@ object SegmentToMp4Remuxer {
         } else null
 
         var muxer: MediaMuxer? = null
-        var muxerStarted = false
         var muxVideoTrack = -1
         var muxAudioTrack = -1
+        var sawSourceAudio = false
+        var audioSamplesWritten = 0L
+        var lastAudioPtsUs = -1L
+        var audioFallbackStepUs = 23_220L
         val normalizer = SegmentTimestampNormalizer()
         val buffer = ByteBuffer.allocate(BUFFER_BYTES)
         val info = MediaCodec.BufferInfo()
 
         try {
-            muxer = MediaMuxer(outputMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            // Pre-scan up to the first 3 non-empty segments so late-starting audio tracks aren't missed.
+            var discoveredVideoFmt: MediaFormat? = null
+            var discoveredAudioFmt: MediaFormat? = null
+            var probed = 0
+            for (seg in segmentFiles) {
+                if (!seg.exists() || seg.length() == 0L) continue
+                val sourceFile = if (tempSeg != null && initFile != null) {
+                    writeInitPlusSegment(initFile, seg, tempSeg)
+                    tempSeg
+                } else {
+                    seg
+                }
+                val probe = MediaExtractor()
+                try {
+                    probe.setDataSource(sourceFile.absolutePath)
+                    for (i in 0 until probe.trackCount) {
+                        val fmt = probe.getTrackFormat(i)
+                        val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                        if (discoveredVideoFmt == null && mime.startsWith("video/")) discoveredVideoFmt = fmt
+                        if (discoveredAudioFmt == null && mime.startsWith("audio/")) {
+                            discoveredAudioFmt = fmt
+                            sawSourceAudio = true
+                        }
+                    }
+                } finally {
+                    runCatching { probe.release() }
+                }
+                probed++
+                if ((discoveredVideoFmt != null && discoveredAudioFmt != null) || probed >= 3) break
+            }
 
+            if (discoveredVideoFmt == null && discoveredAudioFmt == null) {
+                throw IOException("No supported MP4 video/audio tracks found in segment.")
+            }
+
+            muxer = MediaMuxer(outputMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            if (discoveredVideoFmt != null) {
+                if (discoveredVideoFmt.containsKey(MediaFormat.KEY_ROTATION)) {
+                    runCatching { muxer.setOrientationHint(discoveredVideoFmt.getInteger(MediaFormat.KEY_ROTATION)) }
+                }
+                muxVideoTrack = muxer.addTrack(discoveredVideoFmt)
+            }
+            if (discoveredAudioFmt != null) {
+                val aMime = discoveredAudioFmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                muxAudioTrack = try {
+                    muxer.addTrack(discoveredAudioFmt)
+                } catch (e: Exception) {
+                    throw IOException("Audio codec ($aMime) is not supported in MP4 muxer.", e)
+                }
+            }
+            muxer.start()
+
+            val isAudioOnly = muxVideoTrack < 0 && muxAudioTrack >= 0
             for (seg in segmentFiles) {
                 if (!seg.exists() || seg.length() == 0L) continue
                 val sourceFile = if (tempSeg != null && initFile != null) {
@@ -101,25 +196,10 @@ object SegmentToMp4Remuxer {
                         val fmt = extractor.getTrackFormat(i)
                         val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
                         if (segVideoIdx < 0 && mime.startsWith("video/")) segVideoIdx = i
-                        if (segAudioIdx < 0 && mime.startsWith("audio/")) segAudioIdx = i
-                    }
-
-                    if (!muxerStarted) {
-                        if (segVideoIdx >= 0) {
-                            val vFmt = extractor.getTrackFormat(segVideoIdx)
-                            if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) {
-                                runCatching { muxer.setOrientationHint(vFmt.getInteger(MediaFormat.KEY_ROTATION)) }
-                            }
-                            muxVideoTrack = muxer.addTrack(vFmt)
+                        if (segAudioIdx < 0 && mime.startsWith("audio/")) {
+                            segAudioIdx = i
+                            sawSourceAudio = true
                         }
-                        if (segAudioIdx >= 0) {
-                            muxAudioTrack = muxer.addTrack(extractor.getTrackFormat(segAudioIdx))
-                        }
-                        if (muxVideoTrack < 0 && muxAudioTrack < 0) {
-                            throw IOException("No supported MP4 video/audio tracks found in segment.")
-                        }
-                        muxer.start()
-                        muxerStarted = true
                     }
 
                     val selectedTracks = buildList {
@@ -133,7 +213,8 @@ object SegmentToMp4Remuxer {
                     // Peek first sample PTS to anchor the segment offset while keeping A/V lip-synced.
                     val firstPts = extractor.sampleTime
                     if (firstPts < 0L) continue
-                    val segOffsetUs = normalizer.beginSegment(firstPts)
+                    val fallbackStep = if (isAudioOnly) audioFallbackStepUs else 33_333L
+                    val segOffsetUs = normalizer.beginSegment(firstPts, fallbackStep)
 
                     while (true) {
                         val srcTrack = extractor.sampleTrackIndex
@@ -148,7 +229,12 @@ object SegmentToMp4Remuxer {
                         }
                         val sampleSize = extractor.readSampleData(buffer, 0)
                         if (sampleSize < 0) break
-                        val ptsUs = (extractor.sampleTime + segOffsetUs).coerceAtLeast(0L)
+                        val rawSampleTime = extractor.sampleTime
+                        if (rawSampleTime < 0L) {
+                            extractor.advance()
+                            continue
+                        }
+                        val ptsUs = (rawSampleTime + segOffsetUs).coerceAtLeast(0L)
                         info.offset = 0
                         info.size = sampleSize
                         info.presentationTimeUs = ptsUs
@@ -158,6 +244,14 @@ object SegmentToMp4Remuxer {
                             0
                         }
                         muxer.writeSampleData(dstTrack, buffer, info)
+                        if (dstTrack == muxAudioTrack) {
+                            audioSamplesWritten++
+                            if (lastAudioPtsUs >= 0L) {
+                                val delta = ptsUs - lastAudioPtsUs
+                                if (delta in 5_000L..100_000L) audioFallbackStepUs = delta
+                            }
+                            lastAudioPtsUs = ptsUs
+                        }
                         normalizer.recordWrittenPts(ptsUs)
                         extractor.advance()
                     }
@@ -166,7 +260,9 @@ object SegmentToMp4Remuxer {
                 }
             }
 
-            if (!muxerStarted) throw IOException("No playable frames found in downloaded segments.")
+            if (sawSourceAudio && audioSamplesWritten == 0L) {
+                throw IOException("Source audio track produced zero muxed samples.")
+            }
             muxer.stop()
             val durationMs = normalizer.totalDurationMs
             if (!outputMp4.exists() || outputMp4.length() == 0L || durationMs <= 0L) {
@@ -184,8 +280,9 @@ object SegmentToMp4Remuxer {
     }
 
     /**
-     * Remuxes separate video and audio DASH segment lists into one fully-indexed MP4 with
-     * monotonic timestamps even if individual segments reset PTS to 0.
+     * Remuxes separate video and audio HLS/DASH segment lists into one fully-indexed, interleaved MP4
+     * with monotonic timestamps even if individual segments reset PTS to 0.
+     * Never silently drops [audioSegs]: throws [IOException] if audio cannot be extracted or muxed.
      */
     fun muxSeparateTrackSegments(
         videoInit: File?,
@@ -195,18 +292,28 @@ object SegmentToMp4Remuxer {
         outputMp4: File,
         scratchDir: File
     ): Long {
-        val videoTemp = File(scratchDir, "dash_v_${System.nanoTime()}.mp4")
-        val audioTemp = File(scratchDir, "dash_a_${System.nanoTime()}.mp4")
+        val videoTemp = File(scratchDir, "track_v_${System.nanoTime()}.mp4")
+        val audioTemp = File(scratchDir, "track_a_${System.nanoTime()}.mp4")
+        val audioRawTemp = File(scratchDir, "track_a_raw_${System.nanoTime()}.bin")
         try {
             remuxSegmentsToMp4(videoInit, videoSegs, videoTemp, scratchDir)
-            val hasAudio = audioSegs.isNotEmpty() && runCatching {
-                remuxSegmentsToMp4(audioInit, audioSegs, audioTemp, scratchDir)
-            }.isSuccess
 
-            if (!hasAudio) {
+            if (audioSegs.isEmpty()) {
                 if (outputMp4.exists()) outputMp4.delete()
                 if (!videoTemp.renameTo(outputMp4)) videoTemp.copyTo(outputMp4, overwrite = true)
                 return readContainerDurationMs(outputMp4)
+            }
+
+            // Prepare audio input: prefer normalized MP4 remux, fall back to raw concatenated segments (e.g. ADTS AAC).
+            val audioInput: File = try {
+                remuxSegmentsToMp4(audioInit, audioSegs, audioTemp, scratchDir)
+                audioTemp
+            } catch (remuxErr: Exception) {
+                val concatBytes = writeConcatenated(audioInit, audioSegs, audioRawTemp)
+                if (concatBytes <= 0L) {
+                    throw IOException("Audio track download was empty (${remuxErr.message}).", remuxErr)
+                }
+                audioRawTemp
             }
 
             val muxer = MediaMuxer(outputMp4.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -215,45 +322,83 @@ object SegmentToMp4Remuxer {
             val buffer = ByteBuffer.allocate(BUFFER_BYTES)
             val info = MediaCodec.BufferInfo()
             var maxPtsUs = 0L
+            var audioSamplesWritten = 0L
             try {
                 vExtractor.setDataSource(videoTemp.absolutePath)
-                aExtractor.setDataSource(audioTemp.absolutePath)
+                aExtractor.setDataSource(audioInput.absolutePath)
                 val vIdx = (0 until vExtractor.trackCount).firstOrNull {
                     vExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
-                } ?: throw IOException("No video track in DASH video stream.")
+                } ?: throw IOException("No video track found in video segments.")
                 val aIdx = (0 until aExtractor.trackCount).firstOrNull {
                     aExtractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
-                }
+                } ?: throw IOException("No playable audio track found in audio segments.")
+
                 vExtractor.selectTrack(vIdx)
+                aExtractor.selectTrack(aIdx)
+
                 val vFmt = vExtractor.getTrackFormat(vIdx)
                 if (vFmt.containsKey(MediaFormat.KEY_ROTATION)) {
                     runCatching { muxer.setOrientationHint(vFmt.getInteger(MediaFormat.KEY_ROTATION)) }
                 }
                 val dstV = muxer.addTrack(vFmt)
-                val dstA = if (aIdx != null) {
-                    aExtractor.selectTrack(aIdx)
-                    runCatching { muxer.addTrack(aExtractor.getTrackFormat(aIdx)) }.getOrNull()
-                } else null
+                val aFmt = aExtractor.getTrackFormat(aIdx)
+                val aMime = aFmt.getString(MediaFormat.KEY_MIME).orEmpty()
+                val dstA = try {
+                    muxer.addTrack(aFmt)
+                } catch (e: Exception) {
+                    throw IOException("Audio codec ($aMime) cannot be muxed into MP4 on this device.", e)
+                }
                 muxer.start()
 
-                fun pump(ext: MediaExtractor, dst: Int) {
-                    while (true) {
-                        val size = ext.readSampleData(buffer, 0)
-                        if (size < 0) break
-                        val pts = ext.sampleTime.coerceAtLeast(0L)
-                        info.offset = 0
-                        info.size = size
-                        info.presentationTimeUs = pts
-                        info.flags = if ((ext.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
-                            MediaCodec.BUFFER_FLAG_KEY_FRAME
-                        } else 0
-                        muxer.writeSampleData(dst, buffer, info)
-                        if (pts > maxPtsUs) maxPtsUs = pts
-                        ext.advance()
+                fun nextPts(ext: MediaExtractor): Long {
+                    if (ext.sampleTrackIndex < 0) return Long.MAX_VALUE
+                    val t = ext.sampleTime
+                    return if (t < 0L) Long.MAX_VALUE else t
+                }
+
+                // Interleave video and audio samples by timestamp for strict MP4 compatibility across devices.
+                var vPts = nextPts(vExtractor)
+                var aPts = nextPts(aExtractor)
+                while (vPts != Long.MAX_VALUE || aPts != Long.MAX_VALUE) {
+                    if (vPts <= aPts) {
+                        val size = vExtractor.readSampleData(buffer, 0)
+                        if (size < 0) {
+                            vPts = Long.MAX_VALUE
+                        } else {
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = vPts
+                            info.flags = if ((vExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else 0
+                            muxer.writeSampleData(dstV, buffer, info)
+                            if (vPts > maxPtsUs) maxPtsUs = vPts
+                            vExtractor.advance()
+                            vPts = nextPts(vExtractor)
+                        }
+                    } else {
+                        val size = aExtractor.readSampleData(buffer, 0)
+                        if (size < 0) {
+                            aPts = Long.MAX_VALUE
+                        } else {
+                            info.offset = 0
+                            info.size = size
+                            info.presentationTimeUs = aPts
+                            info.flags = if ((aExtractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC) != 0) {
+                                MediaCodec.BUFFER_FLAG_KEY_FRAME
+                            } else 0
+                            muxer.writeSampleData(dstA, buffer, info)
+                            audioSamplesWritten++
+                            if (aPts > maxPtsUs) maxPtsUs = aPts
+                            aExtractor.advance()
+                            aPts = nextPts(aExtractor)
+                        }
                     }
                 }
-                pump(vExtractor, dstV)
-                if (dstA != null) pump(aExtractor, dstA)
+
+                if (audioSamplesWritten == 0L) {
+                    throw IOException("Audio track produced zero playable samples.")
+                }
                 muxer.stop()
                 return maxPtsUs / 1_000L
             } finally {
@@ -264,11 +409,26 @@ object SegmentToMp4Remuxer {
         } catch (e: Exception) {
             runCatching { outputMp4.delete() }
             if (e is IOException) throw e
-            throw IOException("Could not mux DASH tracks (${e.message ?: "unsupported codec"}).", e)
+            throw IOException("Could not mux video and audio tracks (${e.message ?: "unsupported codec"}).", e)
         } finally {
             runCatching { videoTemp.delete() }
             runCatching { audioTemp.delete() }
+            runCatching { audioRawTemp.delete() }
         }
+    }
+
+    private fun writeConcatenated(initFile: File?, segFiles: List<File>, outFile: File): Long {
+        var bytes = 0L
+        FileOutputStream(outFile, false).use { out ->
+            initFile?.takeIf { it.exists() }?.inputStream()?.use { bytes += it.copyTo(out, 64 * 1024) }
+            for (seg in segFiles) {
+                if (seg.exists() && seg.length() > 0L) {
+                    seg.inputStream().use { bytes += it.copyTo(out, 64 * 1024) }
+                }
+            }
+            out.flush()
+        }
+        return bytes
     }
 
     /**

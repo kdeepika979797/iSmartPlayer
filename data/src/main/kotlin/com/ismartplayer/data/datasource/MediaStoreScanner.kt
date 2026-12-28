@@ -17,6 +17,7 @@ import com.ismartplayer.core.database.entity.FolderEntity
 import com.ismartplayer.core.database.entity.VideoEntity
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.BrowsedFileItem
+import com.ismartplayer.domain.model.FolderHierarchy
 import com.ismartplayer.domain.model.StorageVolumeInfo
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
@@ -129,7 +130,7 @@ class MediaStoreScanner @Inject constructor(
                     val folderId = cursor.getString(bucketIdCol) ?: relativePath
                     val isHidden = folderName.startsWith(".") || relativePath.contains("/.") || fileName.startsWith(".")
                     if (isHidden && !includeHidden) continue
-                    if (excludedPaths.any { relativePath.startsWith(it, ignoreCase = true) || folderId == it }) continue
+                    if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
 
                     results.add(
                         VideoEntity(
@@ -256,7 +257,7 @@ class MediaStoreScanner @Inject constructor(
                     val folderId = if (bucketIdCol >= 0) cursor.getString(bucketIdCol) ?: relativePath else relativePath
                     val isHidden = folderName.startsWith(".") || relativePath.contains("/.")
                     if (isHidden && !includeHidden) continue
-                    if (excludedPaths.any { relativePath.startsWith(it, ignoreCase = true) || folderId == it }) continue
+                    if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
 
                     results.add(
                         AudioEntity(
@@ -369,7 +370,7 @@ class MediaStoreScanner @Inject constructor(
                     audioCount = acc.audioCount,
                     totalSizeBytes = acc.totalSize,
                     lastModified = acc.lastModified,
-                    isExcluded = excludedPaths.any { acc.path.startsWith(it, ignoreCase = true) || acc.id == it },
+                    isExcluded = FolderHierarchy.isPathExcluded(acc.path, acc.id, excludedPaths),
                     isHidden = acc.isHidden
                 )
             }

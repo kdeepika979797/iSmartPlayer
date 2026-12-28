@@ -87,8 +87,18 @@ object DashManifestParser {
                     else -> null
                 } ?: continue
 
-                val isAudio = contentType == "audio" || mime.startsWith("audio/")
-                val isVideo = contentType == "video" || mime.startsWith("video/") || (!isAudio && mime.isBlank())
+                val codecs = rep.getAttribute("codecs").ifBlank { aset.getAttribute("codecs") }.lowercase(Locale.ROOT)
+                val codecParts = codecs.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                val hasAudioCodec = codecParts.any { p ->
+                    listOf("mp4a", "ac-3", "ec-3", "ac-4", "opus", "vorbis", "flac", "mp3", "alac").any { p.startsWith(it) }
+                }
+                val hasVideoCodec = codecParts.any { p ->
+                    listOf("avc", "hvc", "hev", "av01", "vp08", "vp8", "vp09", "vp9", "mp4v", "dvh", "dva").any { p.startsWith(it) }
+                }
+                val isAudio = contentType == "audio" || mime.startsWith("audio/") ||
+                    (contentType.isBlank() && hasAudioCodec && !hasVideoCodec)
+                val isVideo = contentType == "video" || mime.startsWith("video/") ||
+                    (!isAudio && (hasVideoCodec || mime.isBlank()))
                 if (isVideo && (bestVideo == null || plan.bandwidthBps > bestVideo!!.bandwidthBps)) {
                     bestVideo = plan
                 } else if (isAudio && (bestAudio == null || plan.bandwidthBps > bestAudio!!.bandwidthBps)) {

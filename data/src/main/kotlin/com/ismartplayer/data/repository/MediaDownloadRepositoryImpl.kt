@@ -381,11 +381,9 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         resuming: Boolean
     ): StagedDownload {
         val chosenVariantUrl = variantMetaFile(entity.id).takeIf { it.exists() }?.readText()?.trim()?.takeIf { it.isNotBlank() }
-        val targetUrl = if (chosenVariantUrl != null && MediaFormats.isHlsStreamUri(url, entity.mimeType)) {
-            chosenVariantUrl
-        } else {
-            url
-        }
+        // Always fetch the original URL for HLS so we can match chosenVariantUrl inside the master playlist
+        // AND resolve any paired #EXT-X-MEDIA:TYPE=AUDIO rendition.
+        val targetUrl = url
 
         val existingBytes = if (resuming && partFile.exists()) partFile.length() else 0L
         val reqBuilder = Request.Builder()
@@ -421,14 +419,24 @@ class MediaDownloadRepositoryImpl @Inject constructor(
                 mimeLower.startsWith("text/plain") ||
                 (mimeLower.contains("application/octet-stream") && targetUrl.contains("m3u8", ignoreCase = true))
             if (isHlsCandidate) {
-                val looksLikeM3u = body.source().request(8).let {
-                    val peek = body.source().buffer.clone().readUtf8(minOf(8L, body.source().buffer.size))
-                    peek.trimStart().startsWith("#EXTM3U")
+                val looksLikeM3u = body.source().request(32).let {
+                    val peek = body.source().buffer.clone().readUtf8(minOf(32L, body.source().buffer.size))
+                    peek.removePrefix("\uFEFF").trimStart().startsWith("#EXTM3U")
                 }
                 if (MediaFormats.isHlsStreamUri(finalUrl, contentType) || looksLikeM3u) {
                     val manifestText = body.string()
                     val startSegment = if (resuming) entity.completedSegments else 0
-                    return downloadHlsVod(entity, finalUrl, manifestText, creds, isAudio, partFile, startSegment)
+                    return downloadHlsVod(
+                        entity = entity,
+                        manifestUrl = finalUrl,
+                        initialText = manifestText,
+                        creds = creds,
+                        isAudio = isAudio,
+                        partFile = partFile,
+                        startSegmentIndex = startSegment,
+                        preferredVariantUrl = chosenVariantUrl,
+                        resuming = resuming
+                    )
                 }
             }
 
@@ -496,16 +504,42 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         creds: Pair<String, String>?,
         isAudio: Boolean,
         partFile: File,
-        startSegmentIndex: Int
+        startSegmentIndex: Int,
+        preferredVariantUrl: String?,
+        resuming: Boolean
     ): StagedDownload {
         var mediaUrl = manifestUrl
         var parsed = HlsPlaylistParser.parse(initialText, mediaUrl)
+        var selectedAudioUrl: String? = null
+        var fallbackAudioUrl: String? = null
+
         if (parsed.isMaster) {
-            val variant = parsed.bestVariantUrl
-                ?: throw IOException("No playable stream variants found in HLS playlist.")
-            mediaUrl = variant
-            val variantText = fetchText(variant, creds)
-            parsed = HlsPlaylistParser.parse(variantText, variant)
+            if (isAudio) {
+                val audioChoice = preferredVariantUrl?.takeIf { pref ->
+                    parsed.audioRenditions.any { it.url == pref }
+                } ?: parsed.defaultAudioUrl
+                    ?: parsed.variants.firstOrNull { it.isAudioOnly }?.url
+                    ?: parsed.bestVariantUrl
+                    ?: throw IOException("No playable audio variants found in HLS playlist.")
+                mediaUrl = audioChoice
+                val variantText = fetchText(audioChoice, creds)
+                parsed = HlsPlaylistParser.parse(variantText, audioChoice)
+            } else {
+                val variant = preferredVariantUrl?.let { pref ->
+                    parsed.variants.firstOrNull { it.url == pref }
+                        ?: parsed.variants.firstOrNull { it.url.substringBefore('?') == pref.substringBefore('?') }
+                } ?: parsed.bestVideoVariant()
+                    ?: throw IOException("No playable stream variants found in HLS playlist.")
+                mediaUrl = variant.url
+                selectedAudioUrl = variant.audioUrl
+                fallbackAudioUrl = parsed.defaultAudioUrl
+                val variantText = fetchText(variant.url, creds)
+                parsed = HlsPlaylistParser.parse(variantText, variant.url)
+            }
+        } else if (!preferredVariantUrl.isNullOrBlank() && preferredVariantUrl != mediaUrl) {
+            mediaUrl = preferredVariantUrl
+            val variantText = fetchText(preferredVariantUrl, creds)
+            parsed = HlsPlaylistParser.parse(variantText, preferredVariantUrl)
         }
 
         if (parsed.isDrmProtected) {
@@ -518,12 +552,39 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             throw IOException("HLS playlist contains no downloadable media segments.")
         }
 
+        suspend fun resolveAudioPlaylist(audioUrl: String): Pair<String, HlsMediaPlaylist> {
+            var currentUrl = audioUrl
+            var audioParsed = HlsPlaylistParser.parse(fetchText(currentUrl, creds), currentUrl)
+            if (audioParsed.isMaster) {
+                val nested = audioParsed.defaultAudioUrl
+                    ?: audioParsed.variants.firstOrNull { it.isAudioOnly }?.url
+                    ?: audioParsed.bestVariantUrl
+                    ?: throw IOException("No playable audio playlist found.")
+                currentUrl = nested
+                audioParsed = HlsPlaylistParser.parse(fetchText(currentUrl, creds), currentUrl)
+            }
+            if (audioParsed.isDrmProtected) {
+                throw IOException("DRM-protected HLS audio stream cannot be downloaded.")
+            }
+            if (audioParsed.isLive) {
+                throw IOException("Live HLS audio streams cannot be downloaded.")
+            }
+            if (audioParsed.segments.isEmpty()) {
+                throw IOException("HLS audio playlist contains no downloadable segments.")
+            }
+            return currentUrl to audioParsed
+        }
+
+        val initialAudioPlan = if (!isAudio && selectedAudioUrl != null) {
+            resolveAudioPlaylist(selectedAudioUrl)
+        } else null
+
         val isFmp4 = parsed.initSegmentUrl != null
         val rawExt = if (isFmp4) (if (isAudio) "m4a" else "mp4") else "ts"
         val mp4Ext = if (isAudio) "m4a" else "mp4"
         val mp4Mime = if (isAudio) "audio/mp4" else "video/mp4"
         val rawMime = if (isFmp4) mp4Mime else "video/mp2t"
-        val baseTitle = if (startSegmentIndex > 0 && entity.fileName.isNotBlank()) {
+        val baseTitle = if ((resuming || startSegmentIndex > 0) && entity.fileName.isNotBlank()) {
             Formatters.stripExtension(entity.fileName)
         } else {
             Formatters.stripExtension(buildUniqueFileName(entity.title, mediaUrl, mp4Ext))
@@ -532,57 +593,93 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         val rawFileName = "$baseTitle.$rawExt"
 
         val segDir = hlsSegmentsDirFor(entity.id).apply { mkdirs() }
-        val initFile = if (isFmp4) File(segDir, "init.seg") else null
-        val totalSegments = parsed.segments.size
-        val resumeIndex = startSegmentIndex.coerceIn(0, totalSegments)
+        val videoSegmentCount = parsed.segments.size
+        var totalSegments = videoSegmentCount + (initialAudioPlan?.second?.segments?.size ?: 0)
+        var doneSegments = 0
         var written = 0L
-
-        if (initFile != null) {
-            if (!initFile.exists() || initFile.length() == 0L) {
-                coroutineContext.ensureActive()
-                val initBytes = fetchBytes(parsed.initSegmentUrl!!, creds)
-                initFile.writeBytes(initBytes)
-            }
-            written += initFile.length()
-        }
-
-        val segmentFiles = ArrayList<File>(totalSegments)
-        var sampleBytes = written
+        var sampleBytes = 0L
         var sampleTimeMs = System.currentTimeMillis()
         var lastNotifyMs = 0L
 
-        for (idx in 0 until totalSegments) {
-            val segFile = File(segDir, String.format(Locale.US, "seg_%05d.seg", idx))
-            segmentFiles.add(segFile)
-            if (idx < resumeIndex && segFile.exists() && segFile.length() > 0L) {
-                written += segFile.length()
-                continue
+        suspend fun downloadSegmentList(
+            playlist: HlsMediaPlaylist,
+            initName: String,
+            segPrefix: String
+        ): Pair<File?, List<File>> {
+            val initFile = playlist.initSegmentUrl?.let { initUrl ->
+                val f = File(segDir, initName)
+                if (!resuming || !f.exists() || f.length() == 0L) {
+                    coroutineContext.ensureActive()
+                    val initBytes = fetchBytes(initUrl, creds)
+                    f.writeBytes(initBytes)
+                }
+                written += f.length()
+                f
             }
-            coroutineContext.ensureActive()
-            val seg = parsed.segments[idx]
-            val raw = fetchBytes(seg.url, creds)
-            val payload = if (seg.keyUrl != null) {
-                val key = hlsKeyCache.getOrPut(seg.keyUrl) { fetchBytes(seg.keyUrl, creds) }
-                decryptAes128(raw, key, HlsPlaylistParser.buildIvBytes(seg.keyIvHex, seg.sequenceNumber))
-            } else {
-                raw
-            }
-            segFile.writeBytes(payload)
-            written += payload.size
+            val files = ArrayList<File>(playlist.segments.size)
+            for (idx in playlist.segments.indices) {
+                val segFile = File(segDir, String.format(Locale.US, "%s_%05d.seg", segPrefix, idx))
+                files.add(segFile)
+                if (resuming && segFile.exists() && segFile.length() > 0L) {
+                    written += segFile.length()
+                    doneSegments++
+                    continue
+                }
+                coroutineContext.ensureActive()
+                val seg = playlist.segments[idx]
+                val raw = fetchBytes(seg.url, creds)
+                val payload = if (seg.keyUrl != null) {
+                    val key = hlsKeyCache.getOrPut(seg.keyUrl) { fetchBytes(seg.keyUrl, creds) }
+                    decryptAes128(raw, key, HlsPlaylistParser.buildIvBytes(seg.keyIvHex, seg.sequenceNumber))
+                } else {
+                    raw
+                }
+                segFile.writeBytes(payload)
+                written += payload.size
+                doneSegments++
 
-            val doneCount = idx + 1
-            val now = System.currentTimeMillis()
-            if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneCount == totalSegments) {
-                val dt = (now - sampleTimeMs).coerceAtLeast(1L)
-                val speed = ((written - sampleBytes) * 1000L) / dt
-                sampleBytes = written
-                sampleTimeMs = now
-                lastNotifyMs = now
-                updateProgressAndNotify(entity, written, -1L, doneCount, totalSegments, mp4FileName, mp4Mime, speed)
+                val now = System.currentTimeMillis()
+                if (now - lastNotifyMs >= PROGRESS_INTERVAL_MS || doneSegments == totalSegments) {
+                    val dt = (now - sampleTimeMs).coerceAtLeast(1L)
+                    val speed = ((written - sampleBytes) * 1000L) / dt
+                    sampleBytes = written
+                    sampleTimeMs = now
+                    lastNotifyMs = now
+                    updateProgressAndNotify(entity, written, -1L, doneSegments, totalSegments, mp4FileName, mp4Mime, speed)
+                }
             }
+            return initFile to files
         }
 
-        // Remux segments into a standard indexed MP4 with monotonic timestamps so duration and seeking work everywhere.
+        val (initFile, segmentFiles) = downloadSegmentList(parsed, "init.seg", "seg")
+
+        // Handle quirky master manifests that omit AUDIO="..." on #EXT-X-STREAM-INF but provide a separate audio rendition.
+        val resolvedAudioPlan = initialAudioPlan ?: if (
+            !isAudio &&
+            fallbackAudioUrl != null &&
+            !SegmentToMp4Remuxer.hasAudioTrack(initFile, segmentFiles, segDir)
+        ) {
+            resolveAudioPlaylist(fallbackAudioUrl).also { (_, audioPl) ->
+                totalSegments += audioPl.segments.size
+            }
+        } else null
+
+        if (resolvedAudioPlan != null) {
+            val (_, audioPlaylist) = resolvedAudioPlan
+            val (audioInitFile, audioSegmentFiles) = downloadSegmentList(audioPlaylist, "a_init.seg", "a_seg")
+            notifyProgress(entity.id, entity.title, "Muxing video & audio tracks…", totalSegments, totalSegments, indeterminate = true)
+            SegmentToMp4Remuxer.muxSeparateTrackSegments(
+                videoInit = initFile,
+                videoSegs = segmentFiles,
+                audioInit = audioInitFile,
+                audioSegs = audioSegmentFiles,
+                outputMp4 = partFile,
+                scratchDir = segDir
+            )
+            return StagedDownload(partFile, partFile.length(), totalSegments, totalSegments, mp4FileName, mp4Mime)
+        }
+
+        // Remux single interleaved stream into standard indexed MP4 with monotonic timestamps.
         notifyProgress(entity.id, entity.title, "Finalizing MP4 container & seek index…", totalSegments, totalSegments, indeterminate = true)
         val remuxedOk = runCatching {
             SegmentToMp4Remuxer.remuxSegmentsToMp4(
@@ -597,7 +694,8 @@ class MediaDownloadRepositoryImpl @Inject constructor(
             return StagedDownload(partFile, partFile.length(), totalSegments, totalSegments, mp4FileName, mp4Mime)
         }
 
-        // Fallback if device MediaMuxer does not support a track codec (e.g. AC-3/DTS/MP2): concatenate raw segments.
+        // Fallback if device MediaMuxer does not support a track codec (e.g. AC-3/DTS/MP2): concatenate raw segments
+        // so both video and audio remain preserved for NextLib FFmpeg playback.
         var concatBytes = 0L
         FileOutputStream(partFile, false).use { out ->
             initFile?.takeIf { it.exists() }?.inputStream()?.use {
@@ -676,14 +774,15 @@ class MediaDownloadRepositoryImpl @Inject constructor(
         }
 
         val (vInit, vSegs) = downloadTrackSegments(primary, "v")
-        notifyProgress(entity.id, entity.title, "Finalizing MP4 container & seek index…", totalSteps, totalSteps, indeterminate = true)
 
         if (secondaryAudio != null) {
             val (aInit, aSegs) = downloadTrackSegments(secondaryAudio, "a")
+            notifyProgress(entity.id, entity.title, "Muxing video & audio tracks…", totalSteps, totalSteps, indeterminate = true)
             SegmentToMp4Remuxer.muxSeparateTrackSegments(vInit, vSegs, aInit, aSegs, partFile, segDir)
             return StagedDownload(partFile, partFile.length(), totalSteps, totalSteps, finalFileName, finalMime)
         }
 
+        notifyProgress(entity.id, entity.title, "Finalizing MP4 container & seek index…", totalSteps, totalSteps, indeterminate = true)
         val remuxedOk = runCatching {
             SegmentToMp4Remuxer.remuxSegmentsToMp4(vInit, vSegs, partFile, segDir)
         }.isSuccess
