@@ -53,6 +53,7 @@ import com.ismartplayer.playback.model.TrackOption
 import com.ismartplayer.playback.service.ISmartPlayerService
 import com.ismartplayer.playback.subtitle.AssScript
 import com.ismartplayer.playback.subtitle.AssSubtitleParser
+import com.ismartplayer.playback.subtitle.ExternalSubtitleParser
 import com.ismartplayer.playback.subtitle.SubtitleEngine
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
