@@ -68,6 +68,8 @@ data class PlaybackUiState(
     val subtitleCues: List<Cue> = emptyList(),
     val styledAssCues: List<StyledAssCue> = emptyList(),
     val hasRichAssOverlay: Boolean = false,
+    val isAssRichSubtitle: Boolean = false,
+    val subtitleStatusBanner: String? = null,
     val autoPlayNextCountdownSec: Int? = null,
     val isSoftwareFallbackActive: Boolean = false,
     val lyrics: LyricsTrack? = null,

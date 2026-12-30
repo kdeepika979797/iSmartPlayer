@@ -163,6 +163,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -272,8 +273,13 @@ fun VideoPlayerScreen(
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             viewModel.engineHolder.attachExternalSubtitle(uri.toString(), uri.lastPathSegment ?: "External Sub")
-            toastBadge = "Loaded external subtitle"
         }
+    }
+
+    LaunchedEffect(state.subtitleStatusBanner) {
+        val banner = state.subtitleStatusBanner ?: return@LaunchedEffect
+        toastBadge = banner
+        viewModel.engineHolder.clearSubtitleStatusBanner()
     }
 
     // Reset zoom/pan cleanly whenever switching to another video
@@ -561,15 +567,32 @@ fun VideoPlayerScreen(
         // 2. Un-Zoomed Subtitle Layer (keeps subtitles crisp and centered at any zoom level!)
         if (state.subtitlesEnabled && !state.audioOnlyMode) {
             if (state.hasRichAssOverlay) {
+                val composeFontFamily = when (prefs.subtitleFontFamily) {
+                    "SERIF" -> FontFamily.Serif
+                    "MONOSPACE" -> FontFamily.Monospace
+                    else -> FontFamily.SansSerif
+                }
                 AssSubtitleOverlay(
                     cues = state.styledAssCues,
                     fontSizeScale = (prefs.subtitleFontSizeSp / 18f).coerceIn(0.6f, 2.2f),
+                    useUserStyle = !state.isAssRichSubtitle,
+                    userTextColor = Color(prefs.subtitleTextColor.toInt()),
+                    userBgColor = Color(prefs.subtitleBgColor.toInt()),
+                    userFontFamily = composeFontFamily,
+                    userFontSizeSp = prefs.subtitleFontSizeSp,
+                    userOutlineEnabled = prefs.subtitleOutlineEnabled,
+                    userShadowEnabled = prefs.subtitleShadowEnabled,
+                    userBottomPositionFraction = prefs.subtitleBottomPositionFraction,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
                 AndroidView(
                     factory = { ctx ->
                         SubtitleView(ctx).apply {
+                            setUserDefaultStyle()
+                            setUserDefaultTextSize()
+                            setApplyEmbeddedStyles(true)
+                            setApplyEmbeddedFontSizes(true)
                             layoutParams = FrameLayout.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
                                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -599,7 +622,12 @@ fun VideoPlayerScreen(
                         )
                         sv.setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, prefs.subtitleFontSizeSp)
                         sv.setBottomPaddingFraction(prefs.subtitleBottomPositionFraction)
-                        sv.setCues(state.subtitleCues)
+                        if (sv.tag !== state.subtitleCues) {
+                            sv.tag = state.subtitleCues
+                            sv.setCues(state.subtitleCues)
+                            sv.invalidate()
+                            sv.requestLayout()
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1486,7 +1514,7 @@ fun VideoPlayerScreen(
                                 item {
                                     PlayerMiniChip(
                                         icon = Icons.Rounded.Subtitles,
-                                        label = if (state.hasRichAssOverlay) "ASS+" else "Subs",
+                                        label = if (state.hasRichAssOverlay && state.isAssRichSubtitle) "ASS+" else "Subs",
                                         highlighted = state.subtitlesEnabled
                                     ) { showSubtitleSheet = true }
                                 }

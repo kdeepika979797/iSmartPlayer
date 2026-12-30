@@ -26,7 +26,8 @@ data class AssTextSpan(
     val bold: Boolean = false,
     val italic: Boolean = false,
     val underline: Boolean = false,
-    val strikeOut: Boolean = false
+    val strikeOut: Boolean = false,
+    val isCustomColor: Boolean = false
 )
 
 data class StyledAssCue(
@@ -46,7 +47,8 @@ data class AssScript(
     val playResX: Int = 1280,
     val playResY: Int = 720,
     val styles: Map<String, AssStyle> = emptyMap(),
-    val cues: List<StyledAssCue> = emptyList()
+    val cues: List<StyledAssCue> = emptyList(),
+    val isRichAss: Boolean = true
 ) {
     fun activeCuesAt(positionMs: Long, delayMs: Long = 0L): List<StyledAssCue> {
         val shifted = positionMs - delayMs

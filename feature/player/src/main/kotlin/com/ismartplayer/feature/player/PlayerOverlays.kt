@@ -61,6 +61,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -75,20 +76,29 @@ import com.ismartplayer.playback.subtitle.StyledAssCue
 import kotlin.math.roundToInt
 
 /**
- * Un-zoomed Compose overlay for styled ASS/SSA cues supporting inline colors,
- * bold/italic/underline/strikeout, font size scaling, drop-shadow outlines,
- * 9-grid `\an1`..`\an9` alignment, and normalized `\pos(x,y)` coordinates.
+ * Un-zoomed Compose overlay for both styled ASS/SSA cues and parsed SRT/VTT cues.
+ * When `useUserStyle` is true (SRT/VTT), user Subtitle Settings (size, color, background,
+ * font family, outline/shadow, bottom position) are applied while preserving inline HTML tags.
  */
 @Composable
 fun AssSubtitleOverlay(
     cues: List<StyledAssCue>,
     fontSizeScale: Float = 1f,
+    useUserStyle: Boolean = false,
+    userTextColor: Color = Color.White,
+    userBgColor: Color = Color(0x66000000),
+    userFontFamily: FontFamily = FontFamily.SansSerif,
+    userFontSizeSp: Float = 18f,
+    userOutlineEnabled: Boolean = true,
+    userShadowEnabled: Boolean = true,
+    userBottomPositionFraction: Float = 0.08f,
     modifier: Modifier = Modifier
 ) {
     if (cues.isEmpty()) return
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val wPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val hPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val containerHeightDp = maxHeight
 
         cues.forEach { cue ->
             val annotated = buildAnnotatedString {
@@ -101,18 +111,46 @@ fun AssSubtitleOverlay(
                         span.strikeOut -> TextDecoration.LineThrough
                         else -> TextDecoration.None
                     }
+                    val resolvedColor = if (useUserStyle && !span.isCustomColor) {
+                        userTextColor
+                    } else {
+                        Color(span.colorArgb.toInt())
+                    }
+                    val resolvedSizeSp = if (useUserStyle) {
+                        userFontSizeSp.coerceIn(10f, 42f).sp
+                    } else {
+                        (span.fontSize * cue.fontScaleRatio * fontSizeScale * 0.56f).coerceIn(11f, 44f).sp
+                    }
+                    val resolvedShadow = if (useUserStyle) {
+                        when {
+                            userOutlineEnabled -> Shadow(
+                                color = Color.Black.copy(alpha = 0.95f),
+                                offset = Offset(1.5f, 1.5f),
+                                blurRadius = 4f
+                            )
+                            userShadowEnabled -> Shadow(
+                                color = Color.Black.copy(alpha = 0.85f),
+                                offset = Offset(2f, 2f),
+                                blurRadius = 3f
+                            )
+                            else -> null
+                        }
+                    } else {
+                        Shadow(
+                            color = Color(span.outlineColorArgb.toInt()).copy(alpha = 0.92f),
+                            offset = Offset(1.5f, 1.5f),
+                            blurRadius = (cue.outlineWidth * 1.8f).coerceIn(1f, 8f)
+                        )
+                    }
                     pushStyle(
                         SpanStyle(
-                            color = Color(span.colorArgb.toInt()),
-                            fontWeight = if (span.bold) FontWeight.Bold else FontWeight.Medium,
+                            color = resolvedColor,
+                            fontFamily = if (useUserStyle) userFontFamily else FontFamily.Default,
+                            fontWeight = if (span.bold) FontWeight.Bold else if (useUserStyle) FontWeight.Normal else FontWeight.Medium,
                             fontStyle = if (span.italic) FontStyle.Italic else FontStyle.Normal,
-                            fontSize = (span.fontSize * cue.fontScaleRatio * fontSizeScale * 0.56f).coerceIn(11f, 44f).sp,
+                            fontSize = resolvedSizeSp,
                             textDecoration = deco,
-                            shadow = Shadow(
-                                color = Color(span.outlineColorArgb.toInt()).copy(alpha = 0.92f),
-                                offset = Offset(1.5f, 1.5f),
-                                blurRadius = (cue.outlineWidth * 1.8f).coerceIn(1f, 8f)
-                            )
+                            shadow = resolvedShadow
                         )
                     )
                     append(span.text)
@@ -145,6 +183,17 @@ fun AssSubtitleOverlay(
                 Modifier
                     .align(Alignment.TopStart)
                     .offset { IntOffset((px - (wPx * 0.35f).roundToInt()).coerceAtLeast(8), (py - 28).coerceAtLeast(8)) }
+            } else if (useUserStyle) {
+                val bottomPad = if (cue.alignment in 1..3) {
+                    containerHeightDp * userBottomPositionFraction.coerceIn(0.02f, 0.45f)
+                } else 0.dp
+                val topPad = if (cue.alignment in 7..9) {
+                    containerHeightDp * 0.06f
+                } else 0.dp
+                Modifier
+                    .align(boxAlign)
+                    .padding(horizontal = 24.dp)
+                    .padding(top = topPad, bottom = bottomPad)
             } else {
                 val topPad = if (cue.alignment in 7..9) (hPx * cue.marginVFraction / 3f).dp else 0.dp
                 val bottomPad = if (cue.alignment in 1..3) (cue.marginVFraction * 220f).coerceIn(18f, 96f).dp else 0.dp
@@ -154,14 +203,17 @@ fun AssSubtitleOverlay(
                     .padding(top = topPad, bottom = bottomPad)
             }
 
+            val lineHeightSp = if (useUserStyle) (userFontSizeSp.coerceIn(10f, 42f) * 1.28f).sp else 22.sp
+            val bgColor = if (useUserStyle) userBgColor else Color.Black.copy(alpha = 0.28f)
+
             Box(modifier = posModifier) {
                 Text(
                     text = annotated,
                     textAlign = textAlign,
-                    style = TextStyle(lineHeight = 22.sp),
+                    style = TextStyle(lineHeight = lineHeightSp),
                     modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.28f), RoundedCornerShape(6.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .background(bgColor, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }

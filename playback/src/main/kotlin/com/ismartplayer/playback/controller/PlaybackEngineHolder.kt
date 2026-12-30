@@ -163,6 +163,8 @@ class PlaybackEngineHolder @Inject constructor(
                     subtitleCues = emptyList(),
                     styledAssCues = if (isPlaylistReset) it.styledAssCues else emptyList(),
                     hasRichAssOverlay = if (isPlaylistReset) it.hasRichAssOverlay else false,
+                    isAssRichSubtitle = if (isPlaylistReset) it.isAssRichSubtitle else false,
+                    subtitleStatusBanner = if (isPlaylistReset) it.subtitleStatusBanner else null,
                     activeExternalSubtitleUri = if (isPlaylistReset) it.activeExternalSubtitleUri else null,
                     externalSubtitles = if (isPlaylistReset) it.externalSubtitles else emptyList(),
                     lyrics = if (isPlaylistReset) it.lyrics else null,
@@ -421,6 +423,8 @@ class PlaybackEngineHolder @Inject constructor(
                     subtitleCues = emptyList(),
                     styledAssCues = emptyList(),
                     hasRichAssOverlay = false,
+                    isAssRichSubtitle = false,
+                    subtitleStatusBanner = null,
                     autoPlayNextCountdownSec = null,
                     isSoftwareFallbackActive = !prefs.hardwareDecodingEnabled
                 )
@@ -616,6 +620,10 @@ class PlaybackEngineHolder @Inject constructor(
         player.trackSelectionParameters = params
     }
 
+    fun clearSubtitleStatusBanner() {
+        _uiState.update { it.copy(subtitleStatusBanner = null) }
+    }
+
     fun selectSubtitleTrack(option: TrackOption?) {
         val player = _playerFlow.value ?: return
         subtitleAttachJob?.cancel()
@@ -633,6 +641,7 @@ class PlaybackEngineHolder @Inject constructor(
                     activeExternalSubtitleUri = null,
                     styledAssCues = emptyList(),
                     hasRichAssOverlay = false,
+                    isAssRichSubtitle = false,
                     subtitleCues = emptyList(),
                     subtitleTracks = it.subtitleTracks.map { t -> t.copy(isSelected = false) },
                     externalSubtitles = it.externalSubtitles.map { e -> e.copy(isSelected = false) }
@@ -658,6 +667,7 @@ class PlaybackEngineHolder @Inject constructor(
                 activeExternalSubtitleUri = null,
                 styledAssCues = emptyList(),
                 hasRichAssOverlay = false,
+                isAssRichSubtitle = false,
                 subtitleTracks = it.subtitleTracks.map { t -> t.copy(isSelected = t.id == option.id) },
                 externalSubtitles = it.externalSubtitles.map { e -> e.copy(isSelected = false) }
             )
@@ -676,48 +686,66 @@ class PlaybackEngineHolder @Inject constructor(
                 ?: uriString.substringAfterLast('/').ifBlank { "External Subtitle" }
             val ext = Formatters.extensionOf(uriString)
                 .ifBlank { Formatters.extensionOf(resolvedLabel) }
-            val isAss = ext == "ass" || ext == "ssa"
             val normalizedTarget = SubtitleEngine.normalizeSubtitleKey(uriString)
 
-            // Parse rich ASS/SSA cues when available so colors, \an alignment, \pos, \b/\i/\u/\s render in Compose
-            val parsedAss = if (isAss) {
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        val charset = runCatching { Charset.forName(prefs.subtitleEncoding) }.getOrDefault(Charsets.UTF_8)
-                        val uri = Uri.parse(uriString)
-                        val bytes = if (uri.scheme == "file" || uriString.startsWith("/")) {
-                            File(uri.path ?: uriString).readBytes()
-                        } else {
-                            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                        }
-                        bytes?.let { AssSubtitleParser.parse(String(it, charset)) }
-                    }.getOrNull()
+            // Read & parse SRT, VTT, and ASS/SSA directly on IO so subtitles render immediately
+            // in the Compose overlay without reloading ExoPlayer or hitting Media3 #1722 silent disables.
+            val readAndParseResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val uri = Uri.parse(uriString)
+                    val rawBytes = if (uri.scheme == "file" || uriString.startsWith("/")) {
+                        File(uri.path ?: uriString).readBytes()
+                    } else {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                    } ?: error("Could not open subtitle file.")
+                    val text = ExternalSubtitleParser.decodeBytes(rawBytes, prefs.subtitleEncoding)
+                    ExternalSubtitleParser.parse(text, ext)
                 }
-            } else null
+            }
 
-            if (parsedAss != null && parsedAss.cues.isNotEmpty()) {
-                activeAssScript = parsedAss
-                activeExternalSubtitleLabel = resolvedLabel
-                activeExternalTrackId = null
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                    .build()
-                _uiState.update { cur ->
-                    val updatedExternals = mergeExternalOption(cur.externalSubtitles, uriString, resolvedLabel, normalizedTarget)
-                    cur.copy(
-                        subtitlesEnabled = true,
-                        activeExternalSubtitleUri = uriString,
-                        hasRichAssOverlay = true,
-                        subtitleCues = emptyList(),
-                        styledAssCues = parsedAss.activeCuesAt(player.currentPosition, delayMs),
-                        subtitleTracks = cur.subtitleTracks.map { t -> t.copy(isSelected = false) },
-                        externalSubtitles = updatedExternals
+            if (readAndParseResult.isSuccess) {
+                val parsed = readAndParseResult.getOrNull()
+                if (parsed != null && parsed.cues.isNotEmpty()) {
+                    activeAssScript = parsed
+                    activeExternalSubtitleLabel = resolvedLabel
+                    activeExternalTrackId = null
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .build()
+                    val nowPos = player.currentPosition.coerceAtLeast(0L)
+                    _uiState.update { cur ->
+                        val updatedExternals = mergeExternalOption(cur.externalSubtitles, uriString, resolvedLabel, normalizedTarget)
+                        cur.copy(
+                            subtitlesEnabled = true,
+                            activeExternalSubtitleUri = uriString,
+                            hasRichAssOverlay = true,
+                            isAssRichSubtitle = parsed.isRichAss,
+                            subtitleCues = emptyList(),
+                            styledAssCues = parsed.activeCuesAt(nowPos, delayMs),
+                            subtitleTracks = cur.subtitleTracks.map { t -> t.copy(isSelected = false) },
+                            externalSubtitles = updatedExternals,
+                            subtitleStatusBanner = if (debounceMs == 0L) "Loaded ${parsed.cues.size} subtitle lines" else null
+                        )
+                    }
+                    return@launch
+                } else if (parsed != null && parsed.cues.isEmpty()) {
+                    _uiState.update {
+                        it.copy(subtitleStatusBanner = "No readable subtitle lines found in $resolvedLabel")
+                    }
+                    return@launch
+                }
+            } else if (ext in setOf("srt", "vtt", "ass", "ssa")) {
+                val errMsg = readAndParseResult.exceptionOrNull()?.message.orEmpty()
+                _uiState.update {
+                    it.copy(
+                        subtitleStatusBanner = "Could not load subtitle: ${errMsg.ifBlank { resolvedLabel }}"
                     )
                 }
                 return@launch
             }
 
+            // Fallback to Media3 native parser for unrecognized formats (e.g. TTML/XML/DFXP).
             activeAssScript = null
             val prepared = withContext(Dispatchers.IO) {
                 runCatching {
@@ -750,13 +778,16 @@ class PlaybackEngineHolder @Inject constructor(
             val updated = current.toMedia3Item().buildUpon()
                 .setSubtitleConfigurations(listOf(subConfig))
                 .build()
-            val idx = player.currentMediaItemIndex
+            val idx = player.currentMediaItemIndex.coerceAtLeast(0)
+            val rebuiltQueue = _uiState.value.queue.mapIndexed { qIdx, qItem ->
+                if (qIdx == idx) updated else qItem.toMedia3Item()
+            }.ifEmpty { listOf(updated) }
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
-            player.replaceMediaItem(idx, updated)
-            player.seekTo(idx, pos)
+            // Use setMediaItems so DefaultMediaSourceFactory always builds a fresh MergingMediaSource.
+            player.setMediaItems(rebuiltQueue, idx, pos)
             player.prepare()
             player.playWhenReady = wasPlayWhenReady
             _uiState.update { cur ->
@@ -765,10 +796,12 @@ class PlaybackEngineHolder @Inject constructor(
                     subtitlesEnabled = true,
                     activeExternalSubtitleUri = uriString,
                     hasRichAssOverlay = false,
+                    isAssRichSubtitle = false,
                     styledAssCues = emptyList(),
                     subtitleCues = emptyList(),
                     subtitleTracks = cur.subtitleTracks.map { t -> t.copy(isSelected = false) },
-                    externalSubtitles = updatedExternals
+                    externalSubtitles = updatedExternals,
+                    subtitleStatusBanner = if (debounceMs == 0L) "Loaded $resolvedLabel" else null
                 )
             }
         }
