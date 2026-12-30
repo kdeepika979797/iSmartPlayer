@@ -24,6 +24,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import okhttp3.ConnectionPool
+import okhttp3.ConnectionSpec
+import okhttp3.Dns
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,14 +34,18 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.TlsVersion
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLException
@@ -76,6 +83,11 @@ internal object OpenSubtitlesSupport {
     fun parseRetryAfterMs(header: String?, defaultMs: Long): Long {
         val seconds = header?.trim()?.toLongOrNull() ?: return defaultMs
         return (seconds * 1000L).coerceIn(300L, 3_000L)
+    }
+
+    fun prioritizeIpv4(addresses: List<InetAddress>): List<InetAddress> {
+        val ipv4Only = addresses.filterIsInstance<Inet4Address>()
+        return ipv4Only.ifEmpty { addresses }
     }
 
     fun buildSearchUrl(
@@ -118,14 +130,15 @@ internal object OpenSubtitlesSupport {
         return urlBuilder.build().toString()
     }
 
-    fun formatTransportError(error: Throwable): String {
+    fun formatTransportError(error: Throwable, triedStrategies: List<String> = emptyList()): String {
         val raw = error.message.orEmpty()
+        val pathNote = if (triedStrategies.isNotEmpty()) " Tried: ${triedStrategies.joinToString(" → ")}." else ""
         return if (isRetryableIoError(error) || raw.contains("reset", ignoreCase = true)) {
-            "Connection reset by OpenSubtitles/network (${raw.ifBlank { error.javaClass.simpleName }}). " +
-                "OpenSubtitles.com REST API v1 is active; this usually happens when Cloudflare or your ISP resets the connection. " +
-                "Retry, switch Wi-Fi/mobile data, or try Private DNS / VPN."
+            "Connection reset by OpenSubtitles/network (${raw.ifBlank { error.javaClass.simpleName }}).$pathNote " +
+                "OpenSubtitles.com REST API v1 is active; this is usually an ISP/firewall RST or a blocked VPN exit IP. " +
+                "Try a different VPN country (e.g. NL/DE/SG/US), Private DNS (one.one.one.one), or retry shortly."
         } else {
-            raw.ifBlank { "Network error contacting OpenSubtitles." }
+            raw.ifBlank { "Network error contacting OpenSubtitles." } + pathNote
         }
     }
 }
@@ -135,8 +148,8 @@ internal object OpenSubtitlesSupport {
  * No API key is bundled in the app; users provide their own free OpenSubtitles.com key in
  * Subtitle Settings, stored encrypted in Android Keystore.
  *
- * Includes automatic HTTP/1.1 + Connection: close fallback retries to survive Cloudflare/Kong
- * HTTP/2 TLS resets and transient ISP connection resets.
+ * Includes multi-stage fallback (HTTP/2 -> fresh HTTP/1.1 -> IPv4-only HTTP/1.1 -> IPv4 TLS 1.2)
+ * with isolated connection pools and stale-socket eviction after Wi-Fi/mobile/VPN switches.
  */
 @Singleton
 class OpenSubtitlesRepository @Inject constructor(
@@ -148,10 +161,29 @@ class OpenSubtitlesRepository @Inject constructor(
 ) : SubtitleDownloadRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val http1FallbackClient: OkHttpClient by lazy {
+    private val ipv4Dns = object : Dns {
+        override fun lookup(hostname: String): List<InetAddress> =
+            OpenSubtitlesSupport.prioritizeIpv4(Dns.SYSTEM.lookup(hostname))
+    }
+    private val http1FreshClient: OkHttpClient by lazy {
         okHttpClient.newBuilder()
+            .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))
             .protocols(listOf(Protocol.HTTP_1_1))
+            .pingInterval(0, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
+            .build()
+    }
+    private val http1Ipv4Client: OkHttpClient by lazy {
+        http1FreshClient.newBuilder()
+            .dns(ipv4Dns)
+            .build()
+    }
+    private val http1Tls12Client: OkHttpClient by lazy {
+        val tls12Spec = ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
+            .tlsVersions(TlsVersion.TLS_1_2)
+            .build()
+        http1Ipv4Client.newBuilder()
+            .connectionSpecs(listOf(tls12Spec, ConnectionSpec.MODERN_TLS))
             .build()
     }
     private val subtitlesDir: File by lazy {
@@ -313,22 +345,31 @@ class OpenSubtitlesRepository @Inject constructor(
     }
 
     private suspend fun executeWithRetry(baseRequest: Request): Response {
+        val strategies = listOf(
+            Triple("H2", okHttpClient, false),
+            Triple("H1", http1FreshClient, true),
+            Triple("H1-IPv4", http1Ipv4Client, true),
+            Triple("H1-TLS1.2", http1Tls12Client, true)
+        )
+        val tried = mutableListOf<String>()
         var lastError: Throwable? = null
-        val maxAttempts = 3
-        for (attempt in 0 until maxAttempts) {
-            val useHttp1Fresh = attempt > 0
-            val client = if (useHttp1Fresh) http1FallbackClient else okHttpClient
-            val req = if (useHttp1Fresh) {
+        var evictedSharedPool = false
+
+        for ((index, strategy) in strategies.withIndex()) {
+            val (label, client, forceClose) = strategy
+            tried += label
+            val req = if (forceClose) {
                 baseRequest.newBuilder().header("Connection", "close").build()
             } else {
                 baseRequest
             }
+            val isLast = index == strategies.lastIndex
             try {
                 val response = client.newCall(req).execute()
-                if (OpenSubtitlesSupport.isRetryableHttpCode(response.code) && attempt < maxAttempts - 1) {
+                if (OpenSubtitlesSupport.isRetryableHttpCode(response.code) && !isLast) {
                     val waitMs = OpenSubtitlesSupport.parseRetryAfterMs(
                         response.header("Retry-After"),
-                        if (attempt == 0) 600L else 1_500L
+                        (index + 1) * 400L
                     )
                     response.close()
                     delay(waitMs)
@@ -337,15 +378,20 @@ class OpenSubtitlesRepository @Inject constructor(
                 return response
             } catch (e: IOException) {
                 lastError = e
-                if (OpenSubtitlesSupport.isRetryableIoError(e) && attempt < maxAttempts - 1) {
-                    delay(if (attempt == 0) 450L else 1_200L)
+                if (!evictedSharedPool && index == 0) {
+                    // Evict stale sockets left over after Wi-Fi/mobile/VPN interface switches.
+                    evictedSharedPool = true
+                    runCatching { okHttpClient.connectionPool.evictAll() }
+                }
+                if (OpenSubtitlesSupport.isRetryableIoError(e) && !isLast) {
+                    delay((index + 1) * 300L)
                     continue
                 }
-                throw IOException(OpenSubtitlesSupport.formatTransportError(e), e)
+                throw IOException(OpenSubtitlesSupport.formatTransportError(e, tried), e)
             }
         }
         val err = lastError ?: IOException("OpenSubtitles request failed after retries.")
-        throw IOException(OpenSubtitlesSupport.formatTransportError(err), err)
+        throw IOException(OpenSubtitlesSupport.formatTransportError(err, tried), err)
     }
 
     override suspend fun deleteSubtitleDownload(id: Long) = withContext(ioDispatcher) {

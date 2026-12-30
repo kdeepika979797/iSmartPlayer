@@ -1991,17 +1991,20 @@ fun VideoPlayerScreen(
                             Text(
                                 "API key configured (encrypted)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { editingApiKey = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                                    Text("Change Key", style = MaterialTheme.typography.labelSmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(onClick = { editingApiKey = true }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                    Text("Change Key", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false)
                                 }
                                 TextButton(
                                     onClick = { viewModel.saveOpenSubtitlesApiKey(""); editingApiKey = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                                 ) {
-                                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                    Text("Remove", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -2036,6 +2039,11 @@ fun VideoPlayerScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Text(
+                        "Leave Season & Episode blank when searching movies.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                     OutlinedTextField(
                         value = subtitleLang,
                         onValueChange = { subtitleLang = it },

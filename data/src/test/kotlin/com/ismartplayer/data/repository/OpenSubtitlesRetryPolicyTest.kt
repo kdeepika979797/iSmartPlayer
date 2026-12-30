@@ -109,8 +109,20 @@ class OpenSubtitlesRetryPolicyTest {
         assertThat(OpenSubtitlesSupport.parseRetryAfterMs("99", 500L)).isEqualTo(3_000L)
         assertThat(OpenSubtitlesSupport.parseRetryAfterMs(null, 650L)).isEqualTo(650L)
 
-        val msg = OpenSubtitlesSupport.formatTransportError(SocketException("Connection reset"))
+        val msg = OpenSubtitlesSupport.formatTransportError(
+            SocketException("Connection reset"),
+            listOf("H2", "H1", "H1-IPv4", "H1-TLS1.2")
+        )
         assertThat(msg).contains("OpenSubtitles.com REST API v1")
         assertThat(msg).contains("Connection reset")
+        assertThat(msg).contains("H2 → H1 → H1-IPv4 → H1-TLS1.2")
+    }
+
+    @Test
+    fun prioritizesIpv4AndKeepsIpv6OnlyFallback() {
+        val v6 = java.net.InetAddress.getByName("2606:4700::1")
+        val v4 = java.net.InetAddress.getByName("104.18.0.1")
+        assertThat(OpenSubtitlesSupport.prioritizeIpv4(listOf(v6, v4))).containsExactly(v4)
+        assertThat(OpenSubtitlesSupport.prioritizeIpv4(listOf(v6))).containsExactly(v6)
     }
 }
