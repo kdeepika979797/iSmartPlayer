@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.Typeface
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.Handler
@@ -71,8 +72,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -86,6 +90,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Equalizer
@@ -159,6 +164,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -175,13 +181,17 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.MediaFormats
+import com.ismartplayer.core.designsystem.components.ConfirmDeleteDialog
 import com.ismartplayer.core.permissions.MediaPermissions
 import com.ismartplayer.domain.model.AspectRatioMode
 import com.ismartplayer.domain.model.DownloadStatus
 import com.ismartplayer.domain.model.RepeatModeOption
+import com.ismartplayer.domain.model.SubtitleDownloadItem
 import com.ismartplayer.playback.floating.FloatingPlayerService
+import com.ismartplayer.playback.subtitle.SubtitleEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -207,6 +217,7 @@ fun VideoPlayerScreen(
     val player by viewModel.engineHolder.playerFlow.collectAsStateWithLifecycle()
     val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
+    val downloadedSubtitles by viewModel.downloadedSubtitles.collectAsStateWithLifecycle()
     val subSearch by viewModel.subtitleSearch.collectAsStateWithLifecycle()
     val currentDownload by viewModel.currentDownload.collectAsStateWithLifecycle()
     val downloadFeedback by viewModel.downloadFeedback.collectAsStateWithLifecycle()
@@ -248,8 +259,11 @@ fun VideoPlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showDownloadDialog by remember { mutableStateOf(false) }
+    var pendingDeleteSubtitle by remember { mutableStateOf<SubtitleDownloadItem?>(null) }
     var subtitleQuery by remember { mutableStateOf("") }
     var subtitleLang by remember { mutableStateOf(prefs.defaultSubtitleLanguage) }
+    var seasonDraft by remember { mutableStateOf("") }
+    var episodeDraft by remember { mutableStateOf("") }
     var apiKeyDraft by remember { mutableStateOf("") }
 
     val subtitlePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -1626,9 +1640,30 @@ fun VideoPlayerScreen(
 
     // Subtitle Sheet
     if (showSubtitleSheet) {
+        val activeNormUri = state.activeExternalSubtitleUri?.let { SubtitleEngine.normalizeSubtitleKey(it) }
+        val downloadedNormPaths = remember(downloadedSubtitles) {
+            downloadedSubtitles.map { SubtitleEngine.normalizeSubtitleKey(it.localFilePath) }.toSet()
+        }
+        val visibleExternalSubs = remember(state.externalSubtitles, downloadedNormPaths) {
+            state.externalSubtitles.filter { ext ->
+                val extNorm = ext.externalUri?.let { SubtitleEngine.normalizeSubtitleKey(it) }
+                extNorm == null || extNorm !in downloadedNormPaths
+            }
+        }
+        val totalSubtitleCount = downloadedSubtitles.size + visibleExternalSubs.size + state.subtitleTracks.size
+
         ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Subtitles", style = MaterialTheme.typography.titleLarge)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    if (totalSubtitleCount > 0) "Subtitles ($totalSubtitleCount available)" else "Subtitles",
+                    style = MaterialTheme.typography.titleLarge
+                )
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
@@ -1642,7 +1677,10 @@ fun VideoPlayerScreen(
                         FilterChip(
                             selected = false,
                             onClick = {
-                                subtitleQuery = state.currentItem?.title.orEmpty()
+                                val hint = Formatters.parseEpisodeHint(state.currentItem?.title.orEmpty())
+                                subtitleQuery = hint.query
+                                seasonDraft = hint.season?.toString().orEmpty()
+                                episodeDraft = hint.episode?.toString().orEmpty()
                                 viewModel.refreshApiKeyStatus()
                                 showSubtitleSheet = false
                                 showSubtitleSearchDialog = true
@@ -1669,41 +1707,218 @@ fun VideoPlayerScreen(
                     valueRange = -10000f..10000f
                 )
 
-                TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(null); showSubtitleSheet = false }) {
-                    if (!state.subtitlesEnabled) {
-                        Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
+                val disableActive = !state.subtitlesEnabled
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (disableActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                    contentColor = if (disableActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            viewModel.engineHolder.selectSubtitleTrack(null)
+                            showSubtitleSheet = false
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (disableActive) {
+                            Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            if (disableActive) "Disable Subtitles (Active)" else "Disable Subtitles",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (disableActive) FontWeight.SemiBold else FontWeight.Normal
+                        )
                     }
-                    Text(if (!state.subtitlesEnabled) "Disable Subtitles (Active)" else "Disable Subtitles")
+                }
+
+                if (downloadedSubtitles.isNotEmpty()) {
+                    Text(
+                        "Downloaded Subtitles (${downloadedSubtitles.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    downloadedSubtitles.forEach { sub ->
+                        val isActive = state.subtitlesEnabled && activeNormUri != null &&
+                            SubtitleEngine.normalizeSubtitleKey(sub.localFilePath) == activeNormUri
+                        val fileExists = File(sub.localFilePath).exists()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = fileExists) {
+                                    viewModel.applyDownloadedSubtitle(sub)
+                                    showSubtitleSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isActive) {
+                                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = sub.fileName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .basicMarquee(iterations = Int.MAX_VALUE)
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(sub.language.uppercase())
+                                            append(" • ")
+                                            append(sub.source)
+                                            if (isActive) append(" • Active")
+                                            if (!fileExists) append(" • File missing")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (!fileExists) {
+                                            MaterialTheme.colorScheme.error
+                                        } else if (isActive) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                }
+                                IconButton(onClick = { pendingDeleteSubtitle = sub }) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "Delete subtitle",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (visibleExternalSubs.isNotEmpty()) {
+                    Text(
+                        "Local / External Files (${visibleExternalSubs.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                    visibleExternalSubs.forEach { t ->
+                        val isActive = state.subtitlesEnabled && activeNormUri != null &&
+                            t.externalUri != null &&
+                            SubtitleEngine.normalizeSubtitleKey(t.externalUri!!) == activeNormUri
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActive) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (isActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.engineHolder.selectSubtitleTrack(t)
+                                    showSubtitleSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isActive) {
+                                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                                }
+                                Text(
+                                    text = t.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .basicMarquee(iterations = Int.MAX_VALUE)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (state.subtitleTracks.isNotEmpty()) {
-                    Text("Embedded Tracks", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        "Embedded Tracks (${state.subtitleTracks.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     state.subtitleTracks.forEach { t ->
-                        TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(t); showSubtitleSheet = false }) {
-                            if (t.isSelected) {
-                                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
+                        val isActive = state.subtitlesEnabled &&
+                            state.activeExternalSubtitleUri == null &&
+                            !state.hasRichAssOverlay &&
+                            t.isSelected
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isActive) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.engineHolder.selectSubtitleTrack(t)
+                                    showSubtitleSheet = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isActive) {
+                                    Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                                }
+                                Text(
+                                    text = t.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
-                            Text(t.label)
                         }
                     }
                 }
-                if (state.externalSubtitles.isNotEmpty()) {
-                    Text("External / Downloaded", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.secondary)
-                    state.externalSubtitles.forEach { t ->
-                        TextButton(onClick = { viewModel.engineHolder.selectSubtitleTrack(t); showSubtitleSheet = false }) {
-                            if (t.isSelected) {
-                                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                            }
-                            Text(t.label)
-                        }
-                    }
+
+                if (totalSubtitleCount == 0) {
+                    Text(
+                        "No subtitles loaded for this video yet. Tap Download or Pick File above to add subtitles.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
                 }
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+
+    pendingDeleteSubtitle?.let { target ->
+        ConfirmDeleteDialog(
+            title = "Delete downloaded subtitle?",
+            message = "Remove \"${target.fileName}\" from this device?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteDownloadedSubtitle(target)
+                pendingDeleteSubtitle = null
+            },
+            onDismiss = { pendingDeleteSubtitle = null }
+        )
     }
 
     // OpenSubtitles Search Dialog (manual API key entry preserved!)
@@ -1713,7 +1928,10 @@ fun VideoPlayerScreen(
             onDismissRequest = { showSubtitleSearchDialog = false },
             title = { Text("Download Subtitles (OpenSubtitles)") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (editingApiKey) {
                         Text(
                             "Free key: opensubtitles.com → Profile → API Consumers → Create Consumer → copy the API Key (not your password). Stored encrypted in Android Keystore.",
@@ -1763,19 +1981,49 @@ fun VideoPlayerScreen(
                     OutlinedTextField(
                         value = subtitleQuery,
                         onValueChange = { subtitleQuery = it },
-                        label = { Text("Title") },
+                        label = { Text("Title (movie or show)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = seasonDraft,
+                            onValueChange = { seasonDraft = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Season") },
+                            placeholder = { Text("e.g. 1") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = episodeDraft,
+                            onValueChange = { episodeDraft = it.filter(Char::isDigit).take(3) },
+                            label = { Text("Episode") },
+                            placeholder = { Text("e.g. 2") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     OutlinedTextField(
                         value = subtitleLang,
                         onValueChange = { subtitleLang = it },
-                        label = { Text("Language code (e.g. en, hi, es, fr)") },
+                        label = { Text("Language code (en, hi, es, or all)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
-                        onClick = { viewModel.searchSubtitles(subtitleQuery, subtitleLang) },
+                        onClick = {
+                            viewModel.searchSubtitles(
+                                query = subtitleQuery,
+                                language = subtitleLang,
+                                seasonText = seasonDraft,
+                                episodeText = episodeDraft
+                            )
+                        },
                         enabled = !subSearch.isSearching,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1784,17 +2032,36 @@ fun VideoPlayerScreen(
                     subSearch.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     subSearch.message?.let { Text(it, color = Color(0xFF22C55E), style = MaterialTheme.typography.bodySmall) }
                     if (subSearch.isDownloading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    LazyColumn(modifier = Modifier.height(200.dp)) {
+                    LazyColumn(modifier = Modifier.height(190.dp)) {
                         items(subSearch.results) { item ->
                             val primaryName = item.releaseName.ifBlank { item.fileName }
+                            val sanitized = Formatters.sanitizeFileName(item.fileName)
+                            val savedMatch = downloadedSubtitles.firstOrNull {
+                                it.fileName.equals(sanitized, ignoreCase = true) ||
+                                    it.fileName.equals(item.fileName, ignoreCase = true)
+                            }
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                color = if (savedMatch != null) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                contentColor = if (savedMatch != null) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(vertical = 3.dp)
-                                    .clickable { viewModel.downloadAndAttachSubtitle(item) }
+                                    .clickable {
+                                        if (savedMatch != null && File(savedMatch.localFilePath).exists()) {
+                                            viewModel.applyDownloadedSubtitle(savedMatch)
+                                        } else {
+                                            viewModel.downloadAndAttachSubtitle(item)
+                                        }
+                                    }
                             ) {
                                 Column(Modifier.padding(10.dp)) {
                                     Text(
@@ -1810,7 +2077,11 @@ fun VideoPlayerScreen(
                                         Text(
                                             text = item.fileName,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (savedMatch != null) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             maxLines = 1,
                                             softWrap = false,
                                             modifier = Modifier
@@ -1819,9 +2090,16 @@ fun VideoPlayerScreen(
                                         )
                                     }
                                     Text(
-                                        text = "${item.language.uppercase()} • ${item.format} • ${item.downloadCount} downloads",
+                                        text = buildString {
+                                            append("${item.language.uppercase()} • ${item.format} • ${item.downloadCount} downloads")
+                                            if (savedMatch != null) append(" • Saved (tap to apply)")
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (savedMatch != null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         maxLines = 1
                                     )
                                 }

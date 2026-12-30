@@ -26,6 +26,16 @@ object SubtitleEngine {
     private val srtTimestampRegex = Regex("""(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})""")
     private val vttTimestampRegex = Regex("""(\d{2}):(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})\.(\d{3})""")
 
+    fun normalizeSubtitleKey(uriOrPath: String): String {
+        val trimmed = uriOrPath.trim()
+        return if (trimmed.startsWith("file://")) {
+            runCatching { Uri.parse(trimmed).path }.getOrNull()?.takeIf { it.isNotBlank() }
+                ?: trimmed.removePrefix("file://")
+        } else {
+            trimmed
+        }
+    }
+
     /**
      * Converts an external subtitle stream into a UTF-8 cached copy and applies an optional
      * timestamp shift (ms) for real-time SRT/VTT synchronization.
@@ -34,10 +44,13 @@ object SubtitleEngine {
         context: Context,
         sourceUriString: String,
         encodingName: String = "UTF-8",
-        delayMs: Long = 0L
+        delayMs: Long = 0L,
+        formatHint: String? = null
     ): File {
         val cacheDir = File(context.cacheDir, "subtitles").apply { mkdirs() }
-        val ext = Formatters.extensionOf(sourceUriString).ifBlank { "srt" }
+        val ext = Formatters.extensionOf(sourceUriString)
+            .ifBlank { formatHint?.let { Formatters.extensionOf(it) }.orEmpty() }
+            .ifBlank { "srt" }
         val charset = runCatching { Charset.forName(encodingName) }.getOrDefault(Charsets.UTF_8)
         val uri = Uri.parse(sourceUriString)
         val rawBytes = if (uri.scheme == "file" || sourceUriString.startsWith("/")) {
@@ -56,7 +69,8 @@ object SubtitleEngine {
                 else -> text
             }
         }
-        val outFile = File(cacheDir, "sub_${sourceUriString.hashCode()}_${delayMs}.$ext")
+        val cacheKey = "${normalizeSubtitleKey(sourceUriString)}|$encodingName|$delayMs".hashCode().toUInt().toString(16)
+        val outFile = File(cacheDir, "sub_${cacheKey}.$ext")
         outFile.writeText(shifted, Charsets.UTF_8)
         return outFile
     }

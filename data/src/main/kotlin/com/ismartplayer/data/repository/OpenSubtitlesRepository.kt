@@ -78,6 +78,46 @@ internal object OpenSubtitlesSupport {
         return (seconds * 1000L).coerceIn(300L, 3_000L)
     }
 
+    fun buildSearchUrl(
+        baseUrl: String,
+        query: String,
+        language: String,
+        movieHash: String? = null,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
+    ): String {
+        val season = seasonNumber?.takeIf { it > 0 }
+        val episode = episodeNumber?.takeIf { it > 0 }
+        val cleanQuery = query.trim().lowercase()
+        val cleanLang = language.trim().lowercase()
+        // Omit moviehash when filtering by explicit season/episode so hash mismatches or searching
+        // a different episode never hide valid results.
+        val effectiveHash = if (season == null && episode == null) {
+            movieHash?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        } else {
+            null
+        }
+        // Parameters MUST be in strict ASCII alphabetical order to avoid OpenSubtitles' HTTP 301 canonical redirect:
+        // episode_number, languages, moviehash, query, season_number.
+        val urlBuilder = "$baseUrl/subtitles".toHttpUrl().newBuilder()
+        if (episode != null) {
+            urlBuilder.addQueryParameter("episode_number", episode.toString())
+        }
+        if (cleanLang.isNotBlank() && cleanLang != "all") {
+            urlBuilder.addQueryParameter("languages", cleanLang)
+        }
+        if (effectiveHash != null) {
+            urlBuilder.addQueryParameter("moviehash", effectiveHash)
+        }
+        if (cleanQuery.isNotBlank()) {
+            urlBuilder.addQueryParameter("query", cleanQuery)
+        }
+        if (season != null) {
+            urlBuilder.addQueryParameter("season_number", season.toString())
+        }
+        return urlBuilder.build().toString()
+    }
+
     fun formatTransportError(error: Throwable): String {
         val raw = error.message.orEmpty()
         return if (isRetryableIoError(error) || raw.contains("reset", ignoreCase = true)) {
@@ -127,7 +167,9 @@ class OpenSubtitlesRepository @Inject constructor(
     override suspend fun searchSubtitles(
         query: String,
         language: String,
-        videoUri: String?
+        videoUri: String?,
+        seasonNumber: Int?,
+        episodeNumber: Int?
     ): AppResult<List<SubtitleSearchResult>> = withContext(ioDispatcher) {
         runAppCatching {
             val apiKey = credentialStore.getSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API)
@@ -135,24 +177,28 @@ class OpenSubtitlesRepository @Inject constructor(
                 "Add your free OpenSubtitles.com API key in Settings → Subtitles to search and download online subtitles."
             }
 
-            val movieHash = videoUri?.let { computeOpenSubtitlesHash(it) }
-            // Parameters MUST be in strict alphabetical order to avoid OpenSubtitles' HTTP 301 canonical redirect.
-            val urlBuilder = "$BASE_URL/subtitles".toHttpUrl().newBuilder()
-            if (language.isNotBlank() && language != "all") {
-                urlBuilder.addQueryParameter("languages", language.trim().lowercase())
+            val season = seasonNumber?.takeIf { it > 0 }
+            val episode = episodeNumber?.takeIf { it > 0 }
+            val movieHash = if (season == null && episode == null) {
+                videoUri?.let { computeOpenSubtitlesHash(it) }
+            } else {
+                null
             }
-            if (!movieHash.isNullOrBlank()) {
-                urlBuilder.addQueryParameter("moviehash", movieHash)
-            }
-            if (query.isNotBlank()) {
-                urlBuilder.addQueryParameter("query", query.trim().lowercase())
-            }
-            require(query.isNotBlank() || !movieHash.isNullOrBlank()) {
+            require(query.isNotBlank() || (season == null && episode == null && !movieHash.isNullOrBlank())) {
                 "Enter a movie or show title to search subtitles."
             }
 
+            val searchUrl = OpenSubtitlesSupport.buildSearchUrl(
+                baseUrl = BASE_URL,
+                query = query,
+                language = language,
+                movieHash = movieHash,
+                seasonNumber = season,
+                episodeNumber = episode
+            )
+
             val request = Request.Builder()
-                .url(urlBuilder.build())
+                .url(searchUrl)
                 .get()
                 .header("Api-Key", apiKey)
                 .header("User-Agent", USER_AGENT)

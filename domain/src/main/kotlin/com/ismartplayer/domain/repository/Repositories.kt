@@ -133,7 +133,9 @@ interface SubtitleDownloadRepository {
     suspend fun searchSubtitles(
         query: String,
         language: String,
-        videoUri: String?
+        videoUri: String?,
+        seasonNumber: Int? = null,
+        episodeNumber: Int? = null
     ): AppResult<List<SubtitleSearchResult>>
     suspend fun downloadSubtitle(
         result: SubtitleSearchResult,

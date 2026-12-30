@@ -95,4 +95,50 @@ object Formatters {
         val dot = name.lastIndexOf('.')
         return if (dot >= 0 && dot < name.lastIndex) name.substring(dot + 1).lowercase(Locale.ROOT) else ""
     }
+
+    data class EpisodeHint(
+        val query: String,
+        val season: Int? = null,
+        val episode: Int? = null
+    )
+
+    private val sxeRegex = Regex(
+        """(?:^|[\s._\-\[(])S(\d{1,2})[\s._\-]*E(\d{1,3})(?:$|[\s._\-\])])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val seasonEpRegex = Regex(
+        """(?:^|[\s._\-\[(])Season[\s._\-]*(\d{1,2})[\s._\-]*(?:Episode|Ep)[\s._\-]*(\d{1,3})(?:$|[\s._\-\])])""",
+        RegexOption.IGNORE_CASE
+    )
+    private val xFormatRegex = Regex(
+        """(?:^|[\s._\-\[(])(\d{1,2})[xX](\d{2,3})(?:$|[\s._\-\])])"""
+    )
+
+    /**
+     * Extracts show title, season, and episode numbers from common media names
+     * (e.g. "Breaking.Bad.S02E05.1080p.mkv", "Show 1x02", "Show Season 1 Episode 3").
+     */
+    fun parseEpisodeHint(rawTitle: String): EpisodeHint {
+        val base = stripExtension(rawTitle.trim())
+        val match = sxeRegex.find(base)
+            ?: seasonEpRegex.find(base)
+            ?: xFormatRegex.find(base)
+            ?: return EpisodeHint(query = rawTitle.trim())
+
+        val season = match.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+        val episode = match.groupValues[2].toIntOrNull()?.takeIf { it > 0 }
+        if (season == null && episode == null) {
+            return EpisodeHint(query = rawTitle.trim())
+        }
+
+        val prefix = base.substring(0, match.range.first)
+            .replace(Regex("""[._]+"""), " ")
+            .trim(' ', '-', '[', ']', '(', ')')
+        val fallback = base.replace(Regex("""[._]+"""), " ").trim()
+        return EpisodeHint(
+            query = prefix.ifBlank { fallback },
+            season = season,
+            episode = episode
+        )
+    }
 }
