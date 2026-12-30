@@ -98,9 +98,10 @@ fun ThemeCardLiveScene(
     primary: Color,
     secondary: Color,
     tertiary: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sharedPhase: Pair<Float, Float>? = null
 ) {
-    val (loop, pulse) = rememberThemePhase()
+    val (loop, pulse) = sharedPhase ?: rememberThemePhase()
     Canvas(modifier = modifier.fillMaxSize()) {
         drawLivingBackdropScene(
             mode = mode,

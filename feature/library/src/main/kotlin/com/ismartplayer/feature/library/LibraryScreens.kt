@@ -656,6 +656,18 @@ fun DownloadsScreen(
     val snackbar = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var pendingDelete by remember { mutableStateOf<MediaDownloadItem?>(null) }
+    var pendingSubtitleDelete by remember { mutableStateOf<com.ismartplayer.domain.model.SubtitleDownloadItem?>(null) }
+    var pendingDownloadEntryRemove by remember { mutableStateOf<String?>(null) }
+    val downloadDeleteController = com.ismartplayer.core.designsystem.components.rememberMediaDeleteController { deletedUris, cancelled, errorMessage ->
+        val idToRemove = pendingDownloadEntryRemove
+        pendingDownloadEntryRemove = null
+        if (!cancelled && idToRemove != null) {
+            // File already deleted (or consented); remove DB entry & staging files cleanly
+            viewModel.removeMediaDownload(idToRemove, deleteFile = deletedUris.isEmpty())
+        } else if (cancelled && !errorMessage.isNullOrBlank()) {
+            // Keep entry in Downloads if user cancelled system delete prompt
+        }
+    }
 
     LaunchedEffect(msg) {
         msg?.let { snackbar.showSnackbar(it); viewModel.clearMessage() }
@@ -812,7 +824,7 @@ fun DownloadsScreen(
                                         Text(s.fileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text("${s.videoTitle} • ${s.language.uppercase()} • ${s.source}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    IconButton({ viewModel.deleteSubtitleDownload(s.id) }) { Icon(Icons.Rounded.Delete, "Delete") }
+                                    IconButton({ pendingSubtitleDelete = s }) { Icon(Icons.Rounded.Delete, "Delete") }
                                 }
                             }
                         }
@@ -822,6 +834,19 @@ fun DownloadsScreen(
         }
     }
 
+    pendingSubtitleDelete?.let { sub ->
+        com.ismartplayer.core.designsystem.components.ConfirmDeleteDialog(
+            title = "Delete subtitle?",
+            message = "Are you sure you want to delete \"${sub.fileName}\" from your device?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteSubtitleDownload(sub.id)
+                pendingSubtitleDelete = null
+            },
+            onDismiss = { pendingSubtitleDelete = null }
+        )
+    }
+
     pendingDelete?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -829,15 +854,21 @@ fun DownloadsScreen(
             text = {
                 Text(
                     if (item.status == DownloadStatus.COMPLETED) {
-                        "Remove \"${item.title}\" from the list only, or also delete the saved file from your device?"
+                        "Are you sure you want to remove \"${item.title}\" from the list only, or also permanently delete the saved file from your device?"
                     } else {
-                        "Remove \"${item.title}\" from Downloads?"
+                        "Are you sure you want to remove \"${item.title}\" from Downloads?"
                     }
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.removeMediaDownload(item.id, deleteFile = item.status == DownloadStatus.COMPLETED)
+                    val uri = item.localUri
+                    if (item.status == DownloadStatus.COMPLETED && !uri.isNullOrBlank()) {
+                        pendingDownloadEntryRemove = item.id
+                        downloadDeleteController.requestDeleteDirect(uri)
+                    } else {
+                        viewModel.removeMediaDownload(item.id, deleteFile = item.status == DownloadStatus.COMPLETED)
+                    }
                     pendingDelete = null
                 }) {
                     Text(if (item.status == DownloadStatus.COMPLETED) "Delete File" else "Remove", color = MaterialTheme.colorScheme.error)

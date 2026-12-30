@@ -332,6 +332,7 @@ fun NetworkScreen(
     val msg by viewModel.message.collectAsStateWithLifecycle()
     val pendingQuality by viewModel.pendingQualityDownload.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    var pendingDeleteStream by remember { mutableStateOf<com.ismartplayer.domain.model.NetworkStream?>(null) }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var urlInput by remember { mutableStateOf("") }
@@ -490,7 +491,7 @@ fun NetworkScreen(
                                     onPlay = { viewModel.prepareSavedStream(s, onPlayStream) },
                                     onDownload = { viewModel.downloadStream(s) },
                                     onFav = { viewModel.toggleFavorite(s) },
-                                    onDelete = { viewModel.deleteStream(s.id) }
+                                    onDelete = { pendingDeleteStream = s }
                                 )
                             }
                         }
@@ -506,7 +507,7 @@ fun NetworkScreen(
                                     onPlay = { viewModel.prepareSavedStream(s, onPlayStream) },
                                     onDownload = { viewModel.downloadStream(s) },
                                     onFav = { viewModel.toggleFavorite(s) },
-                                    onDelete = { viewModel.deleteStream(s.id) }
+                                    onDelete = { pendingDeleteStream = s }
                                 )
                             }
                         }
@@ -632,6 +633,19 @@ fun NetworkScreen(
             dismissButton = {
                 TextButton(onClick = viewModel::dismissQualityPicker) { Text("Cancel") }
             }
+        )
+    }
+
+    pendingDeleteStream?.let { stream ->
+        com.ismartplayer.core.designsystem.components.ConfirmDeleteDialog(
+            title = "Delete saved stream?",
+            message = "Are you sure you want to remove \"${stream.title}\" from saved streams?",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.deleteStream(stream.id)
+                pendingDeleteStream = null
+            },
+            onDismiss = { pendingDeleteStream = null }
         )
     }
 }

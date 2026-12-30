@@ -446,10 +446,16 @@ class MediaStoreScanner @Inject constructor(
         for (raw in uris) {
             val uri = Uri.parse(raw)
             val ok = runCatching {
-                if (raw.startsWith("content://")) {
-                    context.contentResolver.delete(uri, null, null) > 0
-                } else {
-                    File(uri.path ?: raw).delete()
+                when {
+                    raw.startsWith("content://") && uri.authority == MediaStore.AUTHORITY ->
+                        context.contentResolver.delete(uri, null, null) > 0
+                    raw.startsWith("content://") ->
+                        DocumentFile.fromSingleUri(context, uri)?.delete() == true ||
+                            context.contentResolver.delete(uri, null, null) > 0
+                    else -> {
+                        val f = File(uri.path ?: raw)
+                        !f.exists() || f.delete()
+                    }
                 }
             }.getOrDefault(false)
             if (ok) deleted++

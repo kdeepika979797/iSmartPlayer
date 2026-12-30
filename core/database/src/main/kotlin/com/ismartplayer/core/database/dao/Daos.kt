@@ -86,6 +86,9 @@ interface AudioDao {
 
     @Query("DELETE FROM audios WHERE id IN (:ids)")
     suspend fun deleteByIds(ids: List<String>)
+
+    @Query("DELETE FROM audios WHERE contentUri = :uri")
+    suspend fun deleteByUri(uri: String)
 }
 
 @Dao
@@ -292,6 +295,9 @@ interface PrivateAndSubtitleDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubtitleDownload(item: SubtitleDownloadEntity): Long
+
+    @Query("SELECT * FROM subtitle_downloads WHERE id = :id LIMIT 1")
+    suspend fun getSubtitleDownloadById(id: Long): SubtitleDownloadEntity?
 
     @Query("DELETE FROM subtitle_downloads WHERE id = :id")
     suspend fun deleteSubtitleDownload(id: Long)

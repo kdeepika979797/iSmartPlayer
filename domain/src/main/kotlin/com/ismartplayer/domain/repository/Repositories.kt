@@ -42,6 +42,7 @@ interface MediaRepository {
     suspend fun browseSafTree(treeUri: String): AppResult<List<BrowsedFileItem>>
     suspend fun renameMedia(uri: String, newName: String): AppResult<String>
     suspend fun deleteMediaUris(uris: List<String>): AppResult<Int>
+    suspend fun removeDeletedMediaRecords(uris: List<String>)
     suspend fun incrementPlayCount(uri: String, mediaType: MediaType)
 }
 

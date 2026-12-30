@@ -237,6 +237,23 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    fun handleDeleteCompleted(deletedUris: List<String>, cancelled: Boolean, errorMessage: String?) {
+        viewModelScope.launch {
+            if (deletedUris.isNotEmpty()) {
+                mediaRepository.removeDeletedMediaRecords(deletedUris)
+                val prefs = settingsRepository.preferences.first()
+                mediaRepository.scanDeviceMedia(prefs.showHiddenFolders)
+            }
+            statusMessage.value = when {
+                deletedUris.isNotEmpty() -> "Deleted ${deletedUris.size} item(s)"
+                cancelled -> "Delete cancelled"
+                !errorMessage.isNullOrBlank() -> errorMessage
+                else -> "Unable to delete selected item(s)"
+            }
+            clearSelection()
+        }
+    }
+
     fun deleteSelected() {
         val uris = selectedUris.value.toList()
         if (uris.isEmpty()) return

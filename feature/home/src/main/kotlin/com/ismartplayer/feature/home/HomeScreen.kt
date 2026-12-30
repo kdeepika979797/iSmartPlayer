@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Folder
@@ -128,6 +129,9 @@ fun HomeScreen(
         permState = MediaPermissions.currentState(context)
         if (permState.hasAnyMediaAccess) viewModel.scanMedia()
     }
+    val deleteController = com.ismartplayer.core.designsystem.components.rememberMediaDeleteController(
+        onComplete = viewModel::handleDeleteCompleted
+    )
 
     LaunchedEffect(Unit) {
         permState = MediaPermissions.currentState(context)
@@ -214,7 +218,15 @@ fun HomeScreen(
                     }
                 },
                 onMoveToPrivate = viewModel::moveSelectedToPrivate,
-                onDelete = viewModel::deleteSelected
+                onDelete = {
+                    val targets = state.selectedUris.toList()
+                    val label = if (targets.size == 1) {
+                        state.recentlyAdded.firstOrNull { it.contentUri == targets.first() }?.fileName ?: "this video"
+                    } else {
+                        "${targets.size} videos"
+                    }
+                    deleteController.requestDelete(targets, label)
+                }
             )
 
             LazyColumn(
@@ -727,6 +739,10 @@ fun HomeScreen(
                     viewModel.toggleSelection(video.contentUri)
                     viewModel.moveSelectedToPrivate()
                     contextVideo = null
+                }
+                ContextMenuRow("Delete", Icons.Rounded.Delete) {
+                    contextVideo = null
+                    deleteController.requestDelete(video.contentUri, video.fileName.ifBlank { video.title })
                 }
             }
         }

@@ -358,6 +358,21 @@ class FoldersViewModel @Inject constructor(
         }
     }
 
+    fun handleDeleteCompleted(deletedUris: List<String>, cancelled: Boolean, errorMessage: String?) {
+        viewModelScope.launch {
+            if (deletedUris.isNotEmpty()) {
+                mediaRepository.removeDeletedMediaRecords(deletedUris)
+                refreshScan(if (deletedUris.size == 1) "Deleted file" else "Deleted ${deletedUris.size} files")
+            } else {
+                message.value = when {
+                    cancelled -> "Delete cancelled"
+                    !errorMessage.isNullOrBlank() -> errorMessage
+                    else -> "Unable to delete file"
+                }
+            }
+        }
+    }
+
     fun deleteFile(uri: String) {
         viewModelScope.launch {
             when (val res = mediaRepository.deleteMediaUris(listOf(uri))) {
@@ -380,6 +395,9 @@ fun FoldersScreen(
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val deleteController = com.ismartplayer.core.designsystem.components.rememberMediaDeleteController(
+        onComplete = viewModel::handleDeleteCompleted
+    )
     var renameTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var renameInput by remember { mutableStateOf("") }
     var excludedExpanded by remember { mutableStateOf(true) }
@@ -908,8 +926,8 @@ fun FoldersScreen(
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        viewModel.deleteFile(uri)
                         renameTarget = null
+                        deleteController.requestDelete(uri, oldName)
                     }) {
                         Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                         Text(" Delete", color = MaterialTheme.colorScheme.error)

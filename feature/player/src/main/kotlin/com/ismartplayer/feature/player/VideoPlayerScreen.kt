@@ -441,11 +441,59 @@ fun VideoPlayerScreen(
         val isCompact = maxWidth < 600.dp
 
         // 1. Video Surface (transformed by zoom & pan; internal subtitleView hidden so subs NEVER zoom!)
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        var wasStopped by remember { mutableStateOf(false) }
+
+        LaunchedEffect(state.currentItem?.uri, player) {
+            if (player == null && state.currentItem != null) {
+                viewModel.engineHolder.recoverIfNeeded()
+            }
+        }
+
+        DisposableEffect(lifecycleOwner, player, state.audioOnlyMode) {
+            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                when (event) {
+                    androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                        wasStopped = true
+                        playerViewRef?.onPause()
+                    }
+                    androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                        val pv = playerViewRef
+                        pv?.onResume()
+                        if (wasStopped) {
+                            wasStopped = false
+                            val p = player
+                            if (p == null && state.currentItem != null) {
+                                viewModel.engineHolder.recoverIfNeeded()
+                            } else if (p != null && pv != null && !state.audioOnlyMode) {
+                                if (p.playbackState == androidx.media3.common.Player.STATE_IDLE && p.mediaItemCount > 0) {
+                                    p.prepare()
+                                }
+                                // Re-bind Media3 output to the newly recreated SurfaceView holder so frames never freeze.
+                                pv.player = null
+                                pv.player = p
+                                if (!p.isPlaying && p.isCurrentMediaItemSeekable && p.duration > 0L) {
+                                    p.seekTo(p.currentPosition)
+                                }
+                            }
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+
         if (!state.audioOnlyMode && player != null) {
             AndroidView(
                 factory = { ctx ->
                     PlayerView(ctx).apply {
                         useController = false
+                        setKeepContentOnPlayerReset(true)
+                        setShutterBackgroundColor(AndroidColor.BLACK)
                         layoutParams = FrameLayout.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
@@ -456,7 +504,10 @@ fun VideoPlayerScreen(
                     }
                 },
                 update = { pv ->
-                    pv.player = player
+                    playerViewRef = pv
+                    if (pv.player !== player) {
+                        pv.player = player
+                    }
                     pv.subtitleView?.visibility = View.GONE
                     pv.resizeMode = when (state.aspectRatioMode) {
                         AspectRatioMode.FIT, AspectRatioMode.ORIGINAL -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -465,6 +516,10 @@ fun VideoPlayerScreen(
                         AspectRatioMode.RATIO_16_9 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
                         AspectRatioMode.RATIO_4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_HEIGHT
                     }
+                },
+                onRelease = { pv ->
+                    pv.player = null
+                    if (playerViewRef === pv) playerViewRef = null
                 },
                 modifier = Modifier
                     .fillMaxSize()

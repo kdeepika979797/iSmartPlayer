@@ -856,7 +856,8 @@ fun ThemeModePreviewCard(
     accent: AccentPalette,
     selected: Boolean,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sharedPhase: Pair<Float, Float>? = null
 ) {
     val cardAccent = if (mode.isConceptTheme && mode.defaultAccent != null) mode.defaultAccent!! else accent
     val scale by animateFloatAsState(
@@ -934,6 +935,7 @@ fun ThemeModePreviewCard(
                         primary = cardAccent.primary,
                         secondary = cardAccent.secondary,
                         tertiary = cardAccent.tertiary,
+                        sharedPhase = sharedPhase,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -1137,6 +1139,7 @@ fun ThemeGalleryPicker(
         .getOrDefault(AccentPalette.ELECTRIC_VIOLET)
     val conceptModes = AppThemeMode.entries.filter { it.isConceptTheme }
     val classicModes = AppThemeMode.entries.filterNot { it.isConceptTheme }
+    val sharedPhase = com.ismartplayer.core.designsystem.theme.rememberThemePhase()
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -1148,11 +1151,12 @@ fun ThemeGalleryPicker(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(vertical = 4.dp)
         ) {
-            items(conceptModes) { mode ->
+            items(conceptModes, key = { it.name }) { mode ->
                 ThemeModePreviewCard(
                     mode = mode,
                     accent = activeAccent,
                     selected = selectedModeName == mode.name,
+                    sharedPhase = sharedPhase,
                     onClick = {
                         val paired = mode.defaultAccent
                         if (paired != null && onSelectModeAndAccent != null) {

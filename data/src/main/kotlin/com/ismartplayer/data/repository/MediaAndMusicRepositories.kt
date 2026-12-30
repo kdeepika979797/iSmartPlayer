@@ -134,15 +134,19 @@ class MediaRepositoryImpl @Inject constructor(
                     existingAudioPlayCounts = existingAudios.associate { it.contentUri to it.playCount }
                 )
 
+                val existingVideosById = existingVideos.associateBy { it.id }
                 val newVideoIds = payload.videos.map { it.id }.toSet()
                 val staleVideoIds = existingVideos.map { it.id }.filter { it !in newVideoIds }
                 if (staleVideoIds.isNotEmpty()) videoDao.deleteByIds(staleVideoIds)
-                if (payload.videos.isNotEmpty()) videoDao.upsertAll(payload.videos)
+                val changedVideos = payload.videos.filter { it != existingVideosById[it.id] }
+                if (changedVideos.isNotEmpty()) videoDao.upsertAll(changedVideos)
 
+                val existingAudiosById = existingAudios.associateBy { it.id }
                 val newAudioIds = payload.audios.map { it.id }.toSet()
                 val staleAudioIds = existingAudios.map { it.id }.filter { it !in newAudioIds }
                 if (staleAudioIds.isNotEmpty()) audioDao.deleteByIds(staleAudioIds)
-                if (payload.audios.isNotEmpty()) audioDao.upsertAll(payload.audios)
+                val changedAudios = payload.audios.filter { it != existingAudiosById[it.id] }
+                if (changedAudios.isNotEmpty()) audioDao.upsertAll(changedAudios)
 
                 if (payload.folders.isEmpty()) {
                     folderDao.clearScannedFolders()
@@ -203,10 +207,17 @@ class MediaRepositoryImpl @Inject constructor(
         withContext(ioDispatcher) {
             runAppCatching {
                 val count = scanner.deleteMediaUris(uris)
-                uris.forEach { uri -> videoDao.deleteByUri(uri) }
+                removeDeletedMediaRecords(uris)
                 count
             }
         }
+
+    override suspend fun removeDeletedMediaRecords(uris: List<String>) = withContext(ioDispatcher) {
+        uris.forEach { uri ->
+            videoDao.deleteByUri(uri)
+            audioDao.deleteByUri(uri)
+        }
+    }
 
     override suspend fun incrementPlayCount(uri: String, mediaType: MediaType) = withContext(ioDispatcher) {
         when (mediaType) {

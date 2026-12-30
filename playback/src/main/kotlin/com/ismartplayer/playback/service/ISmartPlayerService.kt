@@ -20,6 +20,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 import com.ismartplayer.core.datastore.PreferencesDataSource
+import com.ismartplayer.core.datastore.SmartPlayerPreferences
 import com.ismartplayer.core.security.KeystoreCryptoEngine
 import com.ismartplayer.domain.repository.NetworkRepository
 import com.ismartplayer.domain.repository.PrivateFolderRepository
@@ -57,7 +58,7 @@ class ISmartPlayerService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         val prefs = runBlocking { preferencesDataSource.preferences.first() }
-        val player = buildExoPlayer(preferSoftware = !prefs.hardwareDecodingEnabled)
+        val player = buildExoPlayer(prefs, preferSoftware = !prefs.hardwareDecodingEnabled)
 
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -81,9 +82,7 @@ class ISmartPlayerService : MediaSessionService() {
         engineHolder.attachPlayer(player, audioProcessor)
     }
 
-    private fun buildExoPlayer(preferSoftware: Boolean): ExoPlayer {
-        val prefs = runBlocking { preferencesDataSource.preferences.first() }
-
+    private fun buildExoPlayer(prefs: SmartPlayerPreferences, preferSoftware: Boolean): ExoPlayer {
         val renderersFactory = object : NextRenderersFactory(this@ISmartPlayerService) {
             override fun buildAudioSink(
                 context: Context,
@@ -130,9 +129,11 @@ class ISmartPlayerService : MediaSessionService() {
             .setBufferDurationsMs(
                 prefs.networkBufferMs.coerceAtLeast(3000),
                 (prefs.networkBufferMs * 3).coerceAtMost(90000),
-                1500,
-                3000
+                1200,
+                2500
             )
+            .setBackBuffer(15_000, /* retainBackBufferFromKeyframe = */ true)
+            .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
         val trackSelector = DefaultTrackSelector(this).apply {
@@ -165,9 +166,10 @@ class ISmartPlayerService : MediaSessionService() {
     }
 
     private fun rebuildPlayer(preferSoftware: Boolean): ExoPlayer {
-        val session = mediaSession ?: return buildExoPlayer(preferSoftware)
+        val prefs = runBlocking { preferencesDataSource.preferences.first() }
+        val session = mediaSession ?: return buildExoPlayer(prefs, preferSoftware)
         val oldPlayer = session.player
-        val newPlayer = buildExoPlayer(preferSoftware)
+        val newPlayer = buildExoPlayer(prefs, preferSoftware)
         session.setPlayer(newPlayer)
         oldPlayer.release()
         return newPlayer

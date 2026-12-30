@@ -154,6 +154,23 @@ class VideosViewModel @Inject constructor(
         }
     }
 
+    fun handleDeleteCompleted(deletedUris: List<String>, cancelled: Boolean, errorMessage: String?) {
+        viewModelScope.launch {
+            if (deletedUris.isNotEmpty()) {
+                mediaRepository.removeDeletedMediaRecords(deletedUris)
+                val prefs = settingsRepository.preferences.first()
+                mediaRepository.scanDeviceMedia(prefs.showHiddenFolders)
+            }
+            message.value = when {
+                deletedUris.isNotEmpty() -> "Deleted ${deletedUris.size} video(s)"
+                cancelled -> "Delete cancelled"
+                !errorMessage.isNullOrBlank() -> errorMessage
+                else -> "Unable to delete selected video(s)"
+            }
+            clearSelection()
+        }
+    }
+
     fun deleteSelected() {
         viewModelScope.launch {
             val res = mediaRepository.deleteMediaUris(selected.value.toList())
@@ -223,6 +240,10 @@ fun VideosScreen(
         }
     }
 
+    val deleteController = com.ismartplayer.core.designsystem.components.rememberMediaDeleteController(
+        onComplete = viewModel::handleDeleteCompleted
+    )
+
     LaunchedEffect(state.message) {
         state.message?.let { snackbar.showSnackbar(it); viewModel.clearMessage() }
     }
@@ -263,7 +284,15 @@ fun VideosScreen(
                     }
                 },
                 onMoveToPrivate = viewModel::moveSelectedToPrivate,
-                onDelete = viewModel::deleteSelected
+                onDelete = {
+                    val targets = state.selectedUris.toList()
+                    val label = if (targets.size == 1) {
+                        state.videos.firstOrNull { it.contentUri == targets.first() }?.fileName ?: "this video"
+                    } else {
+                        "${targets.size} videos"
+                    }
+                    deleteController.requestDelete(targets, label)
+                }
             )
 
             MediaSearchBar(

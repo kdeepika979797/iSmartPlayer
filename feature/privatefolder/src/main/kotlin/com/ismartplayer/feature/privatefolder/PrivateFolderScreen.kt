@@ -211,6 +211,7 @@ fun PrivateFolderScreen(
     var pinInput by remember { mutableStateOf("") }
     var confirmPinInput by remember { mutableStateOf("") }
     var showChangePin by remember { mutableStateOf(false) }
+    var pendingDeleteItem by remember { mutableStateOf<com.ismartplayer.domain.model.PrivateMediaItem?>(null) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) viewModel.importVideo(uri.toString())
@@ -380,7 +381,7 @@ fun PrivateFolderScreen(
                                         Text("${Formatters.formatDuration(item.durationMs)} • ${Formatters.formatFileSize(item.originalSizeBytes)} • Encrypted", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     IconButton({ viewModel.restore(item) }) { Icon(Icons.Rounded.Restore, "Restore to gallery") }
-                                    IconButton({ viewModel.delete(item) }) { Icon(Icons.Rounded.Delete, "Secure delete", tint = MaterialTheme.colorScheme.error) }
+                                    IconButton({ pendingDeleteItem = item }) { Icon(Icons.Rounded.Delete, "Secure delete", tint = MaterialTheme.colorScheme.error) }
                                 }
                             }
                         }
@@ -388,6 +389,19 @@ fun PrivateFolderScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteItem?.let { target ->
+        com.ismartplayer.core.designsystem.components.ConfirmDeleteDialog(
+            title = "Delete from Private Folder?",
+            message = "Are you sure you want to permanently delete \"${target.originalName}\" from the encrypted vault? This cannot be undone.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                viewModel.delete(target)
+                pendingDeleteItem = null
+            },
+            onDismiss = { pendingDeleteItem = null }
+        )
     }
 
     if (showChangePin) {

@@ -292,6 +292,16 @@ class PlaybackEngineHolder @Inject constructor(
         }
     }
 
+    fun recoverIfNeeded() {
+        val current = _uiState.value
+        if (_playerFlow.value == null && current.currentItem != null) {
+            val queue = if (current.queue.isNotEmpty()) current.queue else listOf(current.currentItem!!)
+            val idx = current.currentIndex.coerceIn(0, queue.lastIndex)
+            pendingQueue = queue to idx
+            ensureServiceStarted()
+        }
+    }
+
     fun attachPlayer(player: ExoPlayer, processor: AudioDelayAndMonoProcessor) {
         audioProcessor = processor
         _playerFlow.value?.removeListener(playerListener)
@@ -1045,6 +1055,7 @@ class PlaybackEngineHolder @Inject constructor(
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
+            var lastDiagAtMs = 0L
             while (true) {
                 val player = _playerFlow.value
                 val st = _uiState.value
@@ -1067,23 +1078,41 @@ class PlaybackEngineHolder @Inject constructor(
                     }
                     val activeLyric = st.lyrics?.activeLineIndex(pos, st.lyricsOffsetMs) ?: -1
 
-                    _uiState.update {
-                        it.copy(
-                            positionMs = pos,
-                            durationMs = dur,
-                            bufferedPositionMs = buf,
-                            styledAssCues = assCues,
-                            activeLyricIndex = activeLyric
-                        )
+                    // Only emit when values actually changed so paused/idle screens don't recompose endlessly.
+                    if (pos != st.positionMs ||
+                        dur != st.durationMs ||
+                        buf != st.bufferedPositionMs ||
+                        assCues != st.styledAssCues ||
+                        activeLyric != st.activeLyricIndex
+                    ) {
+                        _uiState.update {
+                            it.copy(
+                                positionMs = pos,
+                                durationMs = dur,
+                                bufferedPositionMs = buf,
+                                styledAssCues = assCues,
+                                activeLyricIndex = activeLyric
+                            )
+                        }
                     }
+                    val now = System.currentTimeMillis()
                     if (player.isPlaying) {
-                        updateDiagnostics(player)
-                        if (System.currentTimeMillis() - lastSavedAtMs > 5000L) {
+                        if (now - lastDiagAtMs >= 2000L) {
+                            lastDiagAtMs = now
+                            updateDiagnostics(player)
+                        }
+                        if (now - lastSavedAtMs > 5000L) {
                             persistCurrentProgress(force = false)
                         }
                     }
                 }
-                val intervalMs = if (_uiState.value.hasAbRepeat || _uiState.value.hasRichAssOverlay || _uiState.value.lyrics?.isSynced == true) 120L else 400L
+                val live = _playerFlow.value?.isPlaying == true
+                val cur = _uiState.value
+                val intervalMs = when {
+                    live && (cur.hasAbRepeat || cur.hasRichAssOverlay || cur.lyrics?.isSynced == true) -> 120L
+                    live -> 450L
+                    else -> 800L
+                }
                 delay(intervalMs)
             }
         }

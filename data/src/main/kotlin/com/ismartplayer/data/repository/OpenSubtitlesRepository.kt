@@ -15,27 +15,88 @@ import com.ismartplayer.domain.model.SubtitleSearchResult
 import com.ismartplayer.domain.repository.SubtitleDownloadRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.EOFException
 import java.io.File
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import javax.inject.Inject
 import javax.inject.Singleton
+import javax.net.ssl.SSLException
+
+internal object OpenSubtitlesSupport {
+    private val RETRYABLE_HTTP_CODES = setOf(429, 502, 503, 504)
+    private val PRESERVED_FORMATS = setOf("SRT", "ASS", "SSA", "VTT")
+
+    fun buildDownloadPayloadJson(fileId: Long, format: String): String {
+        val normalized = format.trim().uppercase()
+        return buildJsonObject {
+            put("file_id", JsonPrimitive(fileId))
+            // Only request format conversion when source isn't already a natively supported text format.
+            if (normalized.isNotBlank() && normalized !in PRESERVED_FORMATS) {
+                put("sub_format", JsonPrimitive("srt"))
+            }
+        }.toString()
+    }
+
+    fun isRetryableHttpCode(code: Int): Boolean = code in RETRYABLE_HTTP_CODES
+
+    fun isRetryableIoError(error: Throwable): Boolean {
+        if (error is SocketException || error is EOFException || error is ConnectException || error is SocketTimeoutException || error is SSLException) {
+            return true
+        }
+        val msg = error.message.orEmpty().lowercase()
+        return msg.contains("connection reset") ||
+            msg.contains("stream_reset") ||
+            msg.contains("stream was reset") ||
+            msg.contains("unexpected end of stream") ||
+            msg.contains("connection abort") ||
+            msg.contains("broken pipe")
+    }
+
+    fun parseRetryAfterMs(header: String?, defaultMs: Long): Long {
+        val seconds = header?.trim()?.toLongOrNull() ?: return defaultMs
+        return (seconds * 1000L).coerceIn(300L, 3_000L)
+    }
+
+    fun formatTransportError(error: Throwable): String {
+        val raw = error.message.orEmpty()
+        return if (isRetryableIoError(error) || raw.contains("reset", ignoreCase = true)) {
+            "Connection reset by OpenSubtitles/network (${raw.ifBlank { error.javaClass.simpleName }}). " +
+                "OpenSubtitles.com REST API v1 is active; this usually happens when Cloudflare or your ISP resets the connection. " +
+                "Retry, switch Wi-Fi/mobile data, or try Private DNS / VPN."
+        } else {
+            raw.ifBlank { "Network error contacting OpenSubtitles." }
+        }
+    }
+}
 
 /**
- * VLC-style online subtitle search and download backed by the official OpenSubtitles REST API v1.
+ * VLC-style online subtitle search and download backed by the official OpenSubtitles.com REST API v1.
  * No API key is bundled in the app; users provide their own free OpenSubtitles.com key in
  * Subtitle Settings, stored encrypted in Android Keystore.
+ *
+ * Includes automatic HTTP/1.1 + Connection: close fallback retries to survive Cloudflare/Kong
+ * HTTP/2 TLS resets and transient ISP connection resets.
  */
 @Singleton
 class OpenSubtitlesRepository @Inject constructor(
@@ -47,6 +108,12 @@ class OpenSubtitlesRepository @Inject constructor(
 ) : SubtitleDownloadRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val http1FallbackClient: OkHttpClient by lazy {
+        okHttpClient.newBuilder()
+            .protocols(listOf(Protocol.HTTP_1_1))
+            .retryOnConnectionFailure(true)
+            .build()
+    }
     private val subtitlesDir: File by lazy {
         File(context.filesDir, "downloaded_subtitles").apply { mkdirs() }
     }
@@ -69,7 +136,7 @@ class OpenSubtitlesRepository @Inject constructor(
             }
 
             val movieHash = videoUri?.let { computeOpenSubtitlesHash(it) }
-            // Parameters MUST be in strict alphabetical order to avoid OpenSubtitles' HTTP 301 canonical redirect
+            // Parameters MUST be in strict alphabetical order to avoid OpenSubtitles' HTTP 301 canonical redirect.
             val urlBuilder = "$BASE_URL/subtitles".toHttpUrl().newBuilder()
             if (language.isNotBlank() && language != "all") {
                 urlBuilder.addQueryParameter("languages", language.trim().lowercase())
@@ -92,14 +159,14 @@ class OpenSubtitlesRepository @Inject constructor(
                 .header("Accept", "application/json")
                 .build()
 
-            okHttpClient.newCall(request).execute().use { response ->
+            executeWithRetry(request).use { response ->
                 check(response.isSuccessful) {
                     val detail = extractErrorDetail(response.body?.string().orEmpty())
                     when (response.code) {
                         401, 403 -> {
                             val suffix = if (detail.isNotBlank()) " ($detail)" else ""
-                            if (detail.contains("user-agent", ignoreCase = true)) {
-                                "OpenSubtitles blocked the User-Agent (HTTP ${response.code}$suffix)."
+                            if (detail.contains("user-agent", ignoreCase = true) || detail.contains("kong", ignoreCase = true)) {
+                                "OpenSubtitles gateway blocked the request (HTTP ${response.code}$suffix). Ensure your Consumer API key is active on opensubtitles.com/consumers."
                             } else {
                                 "OpenSubtitles rejected the API key (HTTP ${response.code}$suffix). Use the Consumer API key from opensubtitles.com/consumers (not your password)."
                             }
@@ -137,8 +204,8 @@ class OpenSubtitlesRepository @Inject constructor(
             val apiKey = credentialStore.getSecretValue(EncryptedCredentialStore.KEY_OPENSUBTITLES_API)
             require(!apiKey.isNullOrBlank()) { "OpenSubtitles API key is not configured." }
 
-            val payload = """{"file_id":${result.fileId},"sub_format":"srt"}"""
-                .toRequestBody("application/json; charset=utf-8".toMediaType())
+            val payload = OpenSubtitlesSupport.buildDownloadPayloadJson(result.fileId, result.format)
+                .toRequestBody(JSON_MEDIA_TYPE.toMediaType())
 
             val downloadLinkRequest = Request.Builder()
                 .url("$BASE_URL/download")
@@ -148,14 +215,24 @@ class OpenSubtitlesRepository @Inject constructor(
                 .header("Accept", "application/json")
                 .build()
 
-            val directLink = okHttpClient.newCall(downloadLinkRequest).execute().use { response ->
+            val directLink = executeWithRetry(downloadLinkRequest).use { response ->
+                val rawBody = response.body?.string().orEmpty()
                 check(response.isSuccessful) {
-                    val detail = extractErrorDetail(response.body?.string().orEmpty())
+                    val detail = extractErrorDetail(rawBody)
                     val suffix = if (detail.isNotBlank()) " ($detail)" else ""
-                    "Failed to obtain subtitle download link (HTTP ${response.code}$suffix)."
+                    when (response.code) {
+                        406 -> "OpenSubtitles rejected download request (HTTP 406$suffix). Verify your daily quota or API key."
+                        429 -> "OpenSubtitles download rate limit reached$suffix. Please wait and retry."
+                        503 -> "OpenSubtitles download service temporarily unavailable (HTTP 503$suffix). Retry shortly."
+                        else -> "Failed to obtain subtitle download link (HTTP ${response.code}$suffix)."
+                    }
                 }
-                val body = response.body?.string().orEmpty()
-                json.decodeFromString(DownloadResponse.serializer(), body).link
+                val parsed = json.decodeFromString(DownloadResponse.serializer(), rawBody)
+                val link = parsed.link.trim()
+                check(link.startsWith("http://") || link.startsWith("https://")) {
+                    parsed.message.ifBlank { "OpenSubtitles returned an invalid subtitle download link." }
+                }
+                link
             }
 
             val safeName = Formatters.sanitizeFileName(result.fileName.ifBlank { "${videoTitle}_${result.language}.srt" })
@@ -165,11 +242,14 @@ class OpenSubtitlesRepository @Inject constructor(
                 .url(directLink)
                 .get()
                 .header("User-Agent", USER_AGENT)
+                .header("Accept", "*/*")
                 .build()
 
-            okHttpClient.newCall(fileRequest).execute().use { response ->
+            // Retry only the signed CDN link on resets so daily API download quota is never double-charged.
+            executeWithRetry(fileRequest).use { response ->
                 check(response.isSuccessful) { "Subtitle file download failed (HTTP ${response.code})." }
                 val bytes = response.body?.bytes() ?: error("Empty subtitle response")
+                check(bytes.isNotEmpty()) { "Downloaded subtitle file was empty." }
                 destFile.writeBytes(bytes)
             }
 
@@ -186,7 +266,47 @@ class OpenSubtitlesRepository @Inject constructor(
         }
     }
 
+    private suspend fun executeWithRetry(baseRequest: Request): Response {
+        var lastError: Throwable? = null
+        val maxAttempts = 3
+        for (attempt in 0 until maxAttempts) {
+            val useHttp1Fresh = attempt > 0
+            val client = if (useHttp1Fresh) http1FallbackClient else okHttpClient
+            val req = if (useHttp1Fresh) {
+                baseRequest.newBuilder().header("Connection", "close").build()
+            } else {
+                baseRequest
+            }
+            try {
+                val response = client.newCall(req).execute()
+                if (OpenSubtitlesSupport.isRetryableHttpCode(response.code) && attempt < maxAttempts - 1) {
+                    val waitMs = OpenSubtitlesSupport.parseRetryAfterMs(
+                        response.header("Retry-After"),
+                        if (attempt == 0) 600L else 1_500L
+                    )
+                    response.close()
+                    delay(waitMs)
+                    continue
+                }
+                return response
+            } catch (e: IOException) {
+                lastError = e
+                if (OpenSubtitlesSupport.isRetryableIoError(e) && attempt < maxAttempts - 1) {
+                    delay(if (attempt == 0) 450L else 1_200L)
+                    continue
+                }
+                throw IOException(OpenSubtitlesSupport.formatTransportError(e), e)
+            }
+        }
+        val err = lastError ?: IOException("OpenSubtitles request failed after retries.")
+        throw IOException(OpenSubtitlesSupport.formatTransportError(err), err)
+    }
+
     override suspend fun deleteSubtitleDownload(id: Long) = withContext(ioDispatcher) {
+        val existing = dao.getSubtitleDownloadById(id)
+        existing?.localFilePath?.takeIf { it.isNotBlank() }?.let { path ->
+            runCatching { File(path).delete() }
+        }
         dao.deleteSubtitleDownload(id)
     }
 
@@ -211,8 +331,10 @@ class OpenSubtitlesRepository @Inject constructor(
     private fun extractErrorDetail(body: String): String {
         if (body.isBlank()) return ""
         val parsed = runCatching { json.decodeFromString(ApiErrorBody.serializer(), body) }.getOrNull()
-        return parsed?.message?.ifBlank { parsed.error }.orEmpty().ifBlank { parsed?.error.orEmpty() }
+        val raw = parsed?.message?.ifBlank { parsed.error }.orEmpty().ifBlank { parsed?.error.orEmpty() }
             .ifBlank { body.replace(Regex("\\s+"), " ").take(120) }
+        val resetSuffix = parsed?.resetTime?.takeIf { it.isNotBlank() }?.let { " • resets $it" }.orEmpty()
+        return raw + resetSuffix
     }
 
     /**
@@ -278,13 +400,23 @@ class OpenSubtitlesRepository @Inject constructor(
     )
 
     @Serializable
-    private data class DownloadResponse(val link: String = "")
+    private data class DownloadResponse(
+        val link: String = "",
+        val message: String = "",
+        val remaining: Int? = null,
+        @SerialName("reset_time") val resetTime: String = ""
+    )
 
     @Serializable
-    private data class ApiErrorBody(val message: String = "", val error: String = "")
+    private data class ApiErrorBody(
+        val message: String = "",
+        val error: String = "",
+        @SerialName("reset_time") val resetTime: String = ""
+    )
 
     companion object {
         private const val BASE_URL = "https://api.opensubtitles.com/api/v1"
+        private const val JSON_MEDIA_TYPE = "application/json"
         private const val USER_AGENT = "iSmartPlayer v1.0.0"
         private const val HASH_CHUNK_SIZE = 65536
     }

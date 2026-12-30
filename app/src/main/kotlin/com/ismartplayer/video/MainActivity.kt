@@ -138,6 +138,7 @@ private val mainTabs = listOf(
     BottomTab(Routes.MUSIC, "Music", Icons.Rounded.MusicNote),
     BottomTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings)
 )
+private val mainTabRoutes: Set<String> = mainTabs.map { it.route }.toSet()
 
 @UnstableApi
 @AndroidEntryPoint
@@ -230,7 +231,7 @@ private fun ISmartPlayerAppRoot(
     val currentRoute = backStackEntry?.destination?.route
     val playbackState by engineHolder.uiState.collectAsStateWithLifecycle()
 
-    val showChrome = currentRoute in mainTabs.map { it.route }
+    val showChrome = currentRoute in mainTabRoutes
     val showMiniPlayer = showChrome && playbackState.hasActiveMedia
 
     LaunchedEffect(initialExternalItem) {
