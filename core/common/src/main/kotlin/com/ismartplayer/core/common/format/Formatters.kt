@@ -133,7 +133,7 @@ object Formatters {
 
         val prefix = base.substring(0, match.range.first)
             .replace(Regex("""[._]+"""), " ")
-            .trim(' ', '-', '[', ']', '(', ')')
+            .trim(' ', '-')
         val fallback = base.replace(Regex("""[._]+"""), " ").trim()
         return EpisodeHint(
             query = prefix.ifBlank { fallback },
