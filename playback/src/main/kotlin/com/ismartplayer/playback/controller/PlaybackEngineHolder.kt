@@ -1436,13 +1436,7 @@ class PlaybackEngineHolder @Inject constructor(
             .setMediaId(id)
             .setUri(Uri.parse(uri))
             .setMediaMetadata(metadata)
-        val detectedMime = when {
-            uri.contains(".m3u8", ignoreCase = true) -> MimeTypes.APPLICATION_M3U8
-            uri.contains(".mpd", ignoreCase = true) -> MimeTypes.APPLICATION_MPD
-            uri.contains(".ism", ignoreCase = true) -> MimeTypes.APPLICATION_SS
-            !mimeType.isNullOrBlank() && !mimeType!!.endsWith("/*") -> mimeType
-            else -> null
-        }
+        val detectedMime = MediaFormats.normalizePlaybackMimeType(uri, mimeType)
         if (detectedMime != null) {
             builder.setMimeType(detectedMime)
         }

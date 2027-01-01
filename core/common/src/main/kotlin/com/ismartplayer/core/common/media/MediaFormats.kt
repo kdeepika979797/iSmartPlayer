@@ -7,9 +7,9 @@ import java.util.Locale
 object MediaFormats {
 
     val VIDEO_EXTENSIONS: Set<String> = setOf(
-        "mp4", "m4v", "mkv", "avi", "mov", "qt", "webm", "flv", "f4v",
-        "ts", "m2ts", "mts", "m2t", "3gp", "3g2", "3gpp", "mpeg", "mpg", "mpe",
-        "m2v", "m1v", "vob", "ifo", "wmv", "asf", "ogv", "ogg", "divx", "xvid",
+        "mp4", "m4v", "mkv", "avi", "mov", "qt", "webm", "flv", "f4v", "f4p",
+        "ts", "m2ts", "mts", "m2t", "3gp", "3gp2", "3g2", "3gpp", "mpeg", "mpg", "mpe",
+        "m2v", "m1v", "mpv", "vob", "ifo", "wmv", "asf", "ogv", "ogm", "ogg", "divx", "xvid",
         "rm", "rmvb", "mxf", "dv", "nut", "wtv", "drc", "trp", "tp", "y4m", "h264", "hevc"
     )
 
@@ -31,6 +31,10 @@ object MediaFormats {
         "http", "https", "rtsp", "rtsps", "smb", "webdav", "webdavs", "ftp", "ftps"
     )
 
+    private val GENERIC_OR_UNKNOWN_MIMES: Set<String> = setOf(
+        "", "*/*", "video/*", "audio/*", "application/octet-stream", "binary/octet-stream", "application/unknown"
+    )
+
     fun isVideoFile(nameOrPath: String): Boolean =
         Formatters.extensionOf(nameOrPath) in VIDEO_EXTENSIONS
 
@@ -42,6 +46,44 @@ object MediaFormats {
 
     fun isPlaylistFile(nameOrPath: String): Boolean =
         Formatters.extensionOf(nameOrPath) in PLAYLIST_EXTENSIONS
+
+    /**
+     * Normalizes MIME aliases (such as `application/x-matroska` / `video/mkv` -> `video/x-matroska`)
+     * for Media3 playback and drops generic `application/octet-stream` / wildcard MIME types so
+     * ExoPlayer sniffs container magic bytes cleanly instead of rejecting mislabeled files.
+     */
+    fun normalizePlaybackMimeType(uriOrName: String, declaredMimeType: String?): String? {
+        if (isHlsStreamUri(uriOrName, declaredMimeType)) return "application/x-mpegURL"
+        if (isDashStreamUri(uriOrName, declaredMimeType)) return "application/dash+xml"
+        val lowerUri = uriOrName.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        if (lowerUri.endsWith(".ism") || lowerUri.endsWith(".isml")) return "application/vnd.ms-sstr+xml"
+
+        val normalizedDeclared = declaredMimeType
+            ?.substringBefore(';')
+            ?.trim()
+            ?.lowercase(Locale.ROOT)
+            .orEmpty()
+
+        if (normalizedDeclared in GENERIC_OR_UNKNOWN_MIMES) {
+            return null
+        }
+
+        return when (normalizedDeclared) {
+            "application/x-matroska", "application/mkv", "video/mkv", "video/x-mkv" -> "video/x-matroska"
+            "audio/mkv", "audio/mka", "audio/x-matroska", "audio/matroska" -> "audio/x-matroska"
+            "video/avi", "video/msvideo", "application/x-troff-msvideo", "video/divx" -> "video/x-msvideo"
+            "video/x-ms-asf" -> "video/x-ms-wmv"
+            "video/x-m4v" -> "video/mp4"
+            "video/x-f4v" -> "video/x-flv"
+            "audio/x-flac", "application/x-flac" -> "audio/flac"
+            "audio/x-wav" -> "audio/wav"
+            "audio/x-m4a", "audio/m4a" -> "audio/mp4"
+            "audio/dts" -> "audio/vnd.dts"
+            "audio/x-ac3", "application/ac3" -> "audio/ac3"
+            "audio/x-aiff" -> "audio/aiff"
+            else -> if (normalizedDeclared.endsWith("/*")) null else normalizedDeclared
+        }
+    }
 
     fun subtitleMimeType(nameOrUri: String): String = when (Formatters.extensionOf(nameOrUri)) {
         "srt" -> "application/x-subrip"
@@ -58,13 +100,13 @@ object MediaFormats {
         "avi", "divx", "xvid" -> "video/x-msvideo"
         "mov", "qt" -> "video/quicktime"
         "webm" -> "video/webm"
-        "flv", "f4v" -> "video/x-flv"
+        "flv", "f4v", "f4p" -> "video/x-flv"
         "ts", "m2ts", "mts", "m2t", "tp", "trp" -> "video/mp2t"
-        "3gp", "3g2", "3gpp" -> "video/3gpp"
-        "mpeg", "mpg", "mpe", "m2v", "m1v" -> "video/mpeg"
+        "3gp", "3gp2", "3g2", "3gpp" -> "video/3gpp"
+        "mpeg", "mpg", "mpe", "m2v", "m1v", "mpv" -> "video/mpeg"
         "vob" -> "video/x-ms-vob"
         "wmv", "asf" -> "video/x-ms-wmv"
-        "ogv" -> "video/ogg"
+        "ogv", "ogm" -> "video/ogg"
         "rm", "rmvb" -> "application/vnd.rn-realmedia-vbr"
         "mxf" -> "application/mxf"
         "m3u8" -> "application/x-mpegURL"
@@ -120,28 +162,39 @@ object MediaFormats {
     }
 
     fun extensionForMimeType(mimeType: String?): String = when (mimeType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)) {
-        "video/mp4" -> "mp4"
-        "video/x-matroska" -> "mkv"
+        "video/mp4", "video/x-m4v" -> "mp4"
+        "video/x-matroska", "video/mkv", "application/x-matroska", "application/mkv" -> "mkv"
         "video/webm" -> "webm"
-        "video/x-msvideo" -> "avi"
+        "video/x-msvideo", "video/avi", "video/msvideo", "video/divx" -> "avi"
         "video/quicktime" -> "mov"
-        "video/x-flv" -> "flv"
+        "video/x-flv", "video/x-f4v" -> "flv"
         "video/mp2t" -> "ts"
         "video/3gpp" -> "3gp"
         "video/mpeg" -> "mpeg"
-        "video/x-ms-wmv" -> "wmv"
+        "video/x-ms-wmv", "video/x-ms-asf" -> "wmv"
+        "video/x-ms-vob" -> "vob"
+        "video/x-dv" -> "dv"
+        "video/mxf" -> "mxf"
         "video/ogg" -> "ogv"
+        "application/vnd.rn-realmedia-vbr" -> "rmvb"
         "application/x-mpegurl", "application/vnd.apple.mpegurl" -> "ts"
         "audio/mpeg" -> "mp3"
         "audio/aac" -> "aac"
-        "audio/flac" -> "flac"
+        "audio/flac", "audio/x-flac", "application/x-flac" -> "flac"
         "audio/wav", "audio/x-wav" -> "wav"
-        "audio/ogg" -> "ogg"
+        "audio/ogg", "application/ogg" -> "ogg"
         "audio/opus" -> "opus"
-        "audio/mp4", "audio/x-m4a" -> "m4a"
-        "audio/ac3" -> "ac3"
+        "audio/mp4", "audio/x-m4a", "audio/m4a" -> "m4a"
+        "audio/ac3", "audio/x-ac3", "application/ac3" -> "ac3"
         "audio/eac3" -> "eac3"
-        "audio/vnd.dts" -> "dts"
+        "audio/vnd.dts", "audio/dts", "audio/vnd.dts.hd" -> "dts"
+        "audio/true-hd" -> "truehd"
+        "audio/x-ms-wma" -> "wma"
+        "audio/x-matroska", "audio/mka" -> "mka"
+        "audio/x-ape" -> "ape"
+        "audio/x-wavpack" -> "wv"
+        "audio/amr" -> "amr"
+        "audio/aiff", "audio/x-aiff" -> "aiff"
         else -> ""
     }
 

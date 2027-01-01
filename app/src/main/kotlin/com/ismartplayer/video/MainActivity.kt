@@ -197,24 +197,56 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW) {
-            val uri = intent.data ?: return
-            val mime = intent.type
-            val name = uri.lastPathSegment ?: "External Media"
-            val isAudio = mime?.startsWith("audio/") == true || MediaFormats.isAudioFile(name)
-            val isStream = uri.scheme?.lowercase() in setOf("http", "https", "rtsp")
-            pendingExternalMedia = PlayableItem(
-                id = "ext_${uri.hashCode()}",
-                uri = uri.toString(),
-                title = name,
-                mediaType = when {
-                    isStream -> MediaType.STREAM
-                    isAudio -> MediaType.AUDIO
-                    else -> MediaType.VIDEO
-                },
-                mimeType = mime
+        if (intent == null) return
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> androidx.core.content.IntentCompat.getParcelableExtra(
+                intent,
+                Intent.EXTRA_STREAM,
+                android.net.Uri::class.java
             )
+            else -> null
+        } ?: return
+
+        val isStream = MediaFormats.isRemoteStreamUri(uri.toString())
+        val resolvedName = resolveDisplayName(uri)
+        val rawMime = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+        val normalizedMime = MediaFormats.normalizePlaybackMimeType(
+            if (isStream) uri.toString() else resolvedName,
+            rawMime
+        )
+        val isAudio = normalizedMime?.startsWith("audio/") == true || MediaFormats.isAudioFile(resolvedName)
+        pendingExternalMedia = PlayableItem(
+            id = "ext_${uri.hashCode()}",
+            uri = uri.toString(),
+            title = resolvedName,
+            mediaType = when {
+                isStream -> MediaType.STREAM
+                isAudio -> MediaType.AUDIO
+                else -> MediaType.VIDEO
+            },
+            mimeType = normalizedMime
+        )
+    }
+
+    private fun resolveDisplayName(uri: android.net.Uri): String {
+        if (uri.scheme == "content") {
+            runCatching {
+                contentResolver.query(
+                    uri,
+                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val name = cursor.getString(0)?.trim()
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
         }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "External Media"
     }
 }
 

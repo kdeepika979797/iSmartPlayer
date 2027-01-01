@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import com.ismartplayer.core.common.dispatchers.IoDispatcher
 import com.ismartplayer.core.common.format.Formatters
+import com.ismartplayer.core.common.media.MediaFormats
 import com.ismartplayer.core.database.entity.AudioEntity
 import com.ismartplayer.core.database.entity.FolderEntity
 import com.ismartplayer.core.database.entity.VideoEntity
@@ -64,6 +65,7 @@ class MediaStoreScanner @Inject constructor(
         existingPlayCounts: Map<String, Int>
     ): List<VideoEntity> {
         val results = mutableListOf<VideoEntity>()
+        val seenIds = HashSet<Long>()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -116,6 +118,7 @@ class MediaStoreScanner @Inject constructor(
 
                 while (cursor.moveToNext()) {
                     val mediaStoreId = cursor.getLong(idCol)
+                    seenIds.add(mediaStoreId)
                     val contentUri = ContentUris.withAppendedId(collection, mediaStoreId).toString()
                     val fileName = cursor.getString(nameCol) ?: "Video_$mediaStoreId"
                     val rawTitle = cursor.getString(titleCol)
@@ -131,6 +134,8 @@ class MediaStoreScanner @Inject constructor(
                     val isHidden = folderName.startsWith(".") || relativePath.contains("/.") || fileName.startsWith(".")
                     if (isHidden && !includeHidden) continue
                     if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
+                    val normalizedMime = MediaFormats.normalizePlaybackMimeType(fileName, cursor.getString(mimeCol))
+                        ?: MediaFormats.videoMimeType(fileName)
 
                     results.add(
                         VideoEntity(
@@ -142,13 +147,149 @@ class MediaStoreScanner @Inject constructor(
                             folderId = folderId,
                             folderName = folderName,
                             relativePath = relativePath,
-                            mimeType = cursor.getString(mimeCol) ?: "video/*",
+                            mimeType = normalizedMime,
                             durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
                             fileSizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             width = cursor.getInt(widthCol).coerceAtLeast(0),
                             height = cursor.getInt(heightCol).coerceAtLeast(0),
                             dateAdded = cursor.getLong(addedCol),
                             dateModified = cursor.getLong(modCol),
+                            playCount = existingPlayCounts[contentUri] ?: 0,
+                            isHidden = isHidden
+                        )
+                    )
+                }
+            }
+        }
+
+        // Secondary MediaStore.Files pass catches MKV, TS, M2TS, FLV, VOB, WMV, RMVB, DivX, MXF,
+        // and other video containers that some OEM media scanners omit from MediaStore.Video.Media.
+        val filesCollection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Files.getContentUri("external")
+        }
+        val filesProjection = mutableListOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.TITLE,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.Files.FileColumns.DATE_ADDED,
+            MediaStore.Files.FileColumns.DATE_MODIFIED,
+            MediaStore.Files.FileColumns.MEDIA_TYPE,
+            MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.DURATION)
+                add(MediaStore.MediaColumns.BUCKET_ID)
+                add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                add(MediaStore.MediaColumns.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.MediaColumns.DATA)
+            }
+        }.toTypedArray()
+
+        val filesSelection = "${MediaStore.MediaColumns.SIZE} > 0 AND (" +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} IS NULL OR (" +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} AND " +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO}))"
+        runCatching {
+            context.contentResolver.query(
+                filesCollection,
+                filesProjection,
+                filesSelection,
+                null,
+                "${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val titleCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.TITLE)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val addedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val mediaTypeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val widthCol = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightCol = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val durCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                } else -1
+                val bucketIdCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                } else -1
+                val bucketNameCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                } else -1
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    @Suppress("DEPRECATION")
+                    cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                }
+
+                while (cursor.moveToNext()) {
+                    val mediaStoreId = cursor.getLong(idCol)
+                    if (!seenIds.add(mediaStoreId)) continue
+                    val fileName = if (nameCol >= 0) cursor.getString(nameCol)?.takeIf { it.isNotBlank() } else null
+                    val rawPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                    val resolvedName = fileName ?: rawPath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: continue
+                    val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val mediaType = if (mediaTypeCol >= 0 && !cursor.isNull(mediaTypeCol)) {
+                        cursor.getInt(mediaTypeCol)
+                    } else {
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
+                    }
+                    if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+                        mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO
+                    ) continue
+                    val normalizedMime = MediaFormats.normalizePlaybackMimeType(resolvedName, rawMime)
+                    val ext = Formatters.extensionOf(resolvedName)
+                    val isVideo = normalizedMime?.startsWith("video/") == true ||
+                        (MediaFormats.isVideoFile(resolvedName) &&
+                            (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO || ext != "ogg"))
+                    if (!isVideo) continue
+
+                    val parentFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && rawPath.isNotBlank()) {
+                        File(rawPath).parentFile
+                    } else null
+                    val folderName = when {
+                        bucketNameCol >= 0 -> cursor.getString(bucketNameCol).orEmpty().ifBlank { "Root" }
+                        parentFile != null -> parentFile.name.ifBlank { "Root" }
+                        else -> "Root"
+                    }
+                    val relativePath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        rawPath.ifBlank { "$folderName/" }
+                    } else {
+                        parentFile?.absolutePath?.plus("/") ?: "$folderName/"
+                    }
+                    val folderId = if (bucketIdCol >= 0) cursor.getString(bucketIdCol) ?: relativePath else relativePath
+                    val isHidden = folderName.startsWith(".") || relativePath.contains("/.") || resolvedName.startsWith(".")
+                    if (isHidden && !includeHidden) continue
+                    if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
+
+                    val contentUri = ContentUris.withAppendedId(filesCollection, mediaStoreId).toString()
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                    val title = rawTitle?.takeIf { it.isNotBlank() } ?: Formatters.stripExtension(resolvedName)
+                    results.add(
+                        VideoEntity(
+                            id = "video_$mediaStoreId",
+                            mediaStoreId = mediaStoreId,
+                            contentUri = contentUri,
+                            title = title,
+                            fileName = resolvedName,
+                            folderId = folderId,
+                            folderName = folderName,
+                            relativePath = relativePath,
+                            mimeType = normalizedMime ?: MediaFormats.videoMimeType(resolvedName),
+                            durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L,
+                            fileSizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                            width = if (widthCol >= 0) cursor.getInt(widthCol).coerceAtLeast(0) else 0,
+                            height = if (heightCol >= 0) cursor.getInt(heightCol).coerceAtLeast(0) else 0,
+                            dateAdded = if (addedCol >= 0) cursor.getLong(addedCol) else 0L,
+                            dateModified = if (modCol >= 0) cursor.getLong(modCol) else 0L,
                             playCount = existingPlayCounts[contentUri] ?: 0,
                             isHidden = isHidden
                         )
@@ -165,6 +306,7 @@ class MediaStoreScanner @Inject constructor(
         existingPlayCounts: Map<String, Int>
     ): List<AudioEntity> {
         val results = mutableListOf<AudioEntity>()
+        val seenIds = HashSet<Long>()
         val genreLookup = loadAudioGenres()
         val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
@@ -234,6 +376,7 @@ class MediaStoreScanner @Inject constructor(
 
                 while (cursor.moveToNext()) {
                     val mediaStoreId = cursor.getLong(idCol)
+                    seenIds.add(mediaStoreId)
                     val contentUri = ContentUris.withAppendedId(collection, mediaStoreId).toString()
                     val fileName = cursor.getString(nameCol) ?: "Track_$mediaStoreId"
                     val title = cursor.getString(titleCol)?.takeIf { it.isNotBlank() }
@@ -258,6 +401,8 @@ class MediaStoreScanner @Inject constructor(
                     val isHidden = folderName.startsWith(".") || relativePath.contains("/.")
                     if (isHidden && !includeHidden) continue
                     if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
+                    val normalizedMime = MediaFormats.normalizePlaybackMimeType(fileName, cursor.getString(mimeCol))
+                        ?: MediaFormats.audioMimeType(fileName)
 
                     results.add(
                         AudioEntity(
@@ -273,13 +418,153 @@ class MediaStoreScanner @Inject constructor(
                             folderId = folderId,
                             folderName = folderName,
                             relativePath = relativePath,
-                            mimeType = cursor.getString(mimeCol) ?: "audio/*",
+                            mimeType = normalizedMime,
                             durationMs = cursor.getLong(durCol).coerceAtLeast(0L),
                             fileSizeBytes = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             trackNumber = (cursor.getInt(trackCol) % 1000).coerceAtLeast(0),
                             year = cursor.getInt(yearCol).coerceAtLeast(0),
                             dateAdded = cursor.getLong(addedCol),
                             dateModified = cursor.getLong(modCol),
+                            playCount = existingPlayCounts[contentUri] ?: 0
+                        )
+                    )
+                }
+            }
+        }
+
+        // Secondary MediaStore.Files pass discovers MKA, AC3, EAC3, DTS, TrueHD, APE, WV, DSF,
+        // DFF, WMA, and other audio formats omitted or misclassified by MediaStore.Audio.Media.
+        val exoticAudioExts = setOf(
+            "mka", "ac3", "eac3", "ec3", "dts", "dtshd", "truehd", "thd", "mlp",
+            "ape", "wv", "mpc", "tta", "tak", "dsf", "dff", "wma", "aiff", "aif", "aifc"
+        )
+        val filesCollection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Files.getContentUri("external")
+        }
+        val filesProjection = mutableListOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.TITLE,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.MIME_TYPE,
+            MediaStore.Files.FileColumns.DATE_ADDED,
+            MediaStore.Files.FileColumns.DATE_MODIFIED,
+            MediaStore.Files.FileColumns.MEDIA_TYPE
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                add(MediaStore.MediaColumns.DURATION)
+                add(MediaStore.MediaColumns.BUCKET_ID)
+                add(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                add(MediaStore.MediaColumns.RELATIVE_PATH)
+            } else {
+                @Suppress("DEPRECATION")
+                add(MediaStore.MediaColumns.DATA)
+            }
+        }.toTypedArray()
+
+        val filesSelection = "${MediaStore.MediaColumns.SIZE} > 0 AND (" +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} IS NULL OR (" +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE} AND " +
+            "${MediaStore.Files.FileColumns.MEDIA_TYPE} != ${MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO}))"
+        runCatching {
+            context.contentResolver.query(
+                filesCollection,
+                filesProjection,
+                filesSelection,
+                null,
+                "${MediaStore.Files.FileColumns.TITLE} ASC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val titleCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.TITLE)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+                val addedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val mediaTypeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+                val durCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.DURATION)
+                } else -1
+                val bucketIdCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_ID)
+                } else -1
+                val bucketNameCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.BUCKET_DISPLAY_NAME)
+                } else -1
+                val relPathCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
+                } else {
+                    @Suppress("DEPRECATION")
+                    cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
+                }
+
+                while (cursor.moveToNext()) {
+                    val mediaStoreId = cursor.getLong(idCol)
+                    if (!seenIds.add(mediaStoreId)) continue
+                    val fileName = if (nameCol >= 0) cursor.getString(nameCol)?.takeIf { it.isNotBlank() } else null
+                    val rawPath = if (relPathCol >= 0) cursor.getString(relPathCol).orEmpty() else ""
+                    val resolvedName = fileName ?: rawPath.substringAfterLast('/').takeIf { it.isNotBlank() } ?: continue
+                    val rawMime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    val mediaType = if (mediaTypeCol >= 0 && !cursor.isNull(mediaTypeCol)) {
+                        cursor.getInt(mediaTypeCol)
+                    } else {
+                        MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
+                    }
+                    if (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE ||
+                        mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO
+                    ) continue
+                    val ext = Formatters.extensionOf(resolvedName)
+                    val normalizedMime = MediaFormats.normalizePlaybackMimeType(resolvedName, rawMime)
+                    val isAudioCandidate = when {
+                        mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO -> ext in exoticAudioExts
+                        else -> normalizedMime?.startsWith("audio/") == true || MediaFormats.isAudioFile(resolvedName)
+                    }
+                    if (!isAudioCandidate) continue
+
+                    val parentFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && rawPath.isNotBlank()) {
+                        File(rawPath).parentFile
+                    } else null
+                    val folderName = when {
+                        bucketNameCol >= 0 -> cursor.getString(bucketNameCol).orEmpty().ifBlank { "Music" }
+                        parentFile != null -> parentFile.name.ifBlank { "Music" }
+                        else -> "Music"
+                    }
+                    val relativePath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        rawPath.ifBlank { "$folderName/" }
+                    } else {
+                        parentFile?.absolutePath?.plus("/") ?: "$folderName/"
+                    }
+                    val folderId = if (bucketIdCol >= 0) cursor.getString(bucketIdCol) ?: relativePath else relativePath
+                    val isHidden = folderName.startsWith(".") || relativePath.contains("/.") || resolvedName.startsWith(".")
+                    if (isHidden && !includeHidden) continue
+                    if (FolderHierarchy.isPathExcluded(relativePath, folderId, excludedPaths)) continue
+
+                    val contentUri = ContentUris.withAppendedId(filesCollection, mediaStoreId).toString()
+                    val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                    val title = rawTitle?.takeIf { it.isNotBlank() } ?: Formatters.stripExtension(resolvedName)
+                    results.add(
+                        AudioEntity(
+                            id = "audio_$mediaStoreId",
+                            mediaStoreId = mediaStoreId,
+                            contentUri = contentUri,
+                            title = title,
+                            fileName = resolvedName,
+                            artist = "Unknown Artist",
+                            album = "Unknown Album",
+                            albumId = 0L,
+                            genre = genreLookup[mediaStoreId] ?: "Unknown Genre",
+                            folderId = folderId,
+                            folderName = folderName,
+                            relativePath = relativePath,
+                            mimeType = normalizedMime ?: MediaFormats.audioMimeType(resolvedName),
+                            durationMs = if (durCol >= 0) cursor.getLong(durCol).coerceAtLeast(0L) else 0L,
+                            fileSizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                            trackNumber = 0,
+                            year = 0,
+                            dateAdded = if (addedCol >= 0) cursor.getLong(addedCol) else 0L,
+                            dateModified = if (modCol >= 0) cursor.getLong(modCol) else 0L,
                             playCount = existingPlayCounts[contentUri] ?: 0
                         )
                     )

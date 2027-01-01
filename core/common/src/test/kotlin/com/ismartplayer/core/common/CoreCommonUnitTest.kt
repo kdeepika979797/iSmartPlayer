@@ -65,9 +65,27 @@ class CoreCommonUnitTest {
     @Test
     fun mediaFormats_identifiesExtensionsAndMimeTypes() {
         assertThat(MediaFormats.isVideoFile("movie.MKV")).isTrue()
+        assertThat(MediaFormats.isVideoFile("clip.rmvb")).isTrue()
+        assertThat(MediaFormats.isVideoFile("capture.m2ts")).isTrue()
+        assertThat(MediaFormats.isVideoFile("film.ogm")).isTrue()
         assertThat(MediaFormats.isAudioFile("track.flac")).isTrue()
+        assertThat(MediaFormats.isAudioFile("audio.mka")).isTrue()
+        assertThat(MediaFormats.isAudioFile("track.dts")).isTrue()
         assertThat(MediaFormats.isSubtitleFile("movie.ass")).isTrue()
         assertThat(MediaFormats.subtitleMimeType("movie.vtt")).isEqualTo("text/vtt")
         assertThat(MediaFormats.subtitleMimeType("movie.srt")).isEqualTo("application/x-subrip")
+
+        assertThat(MediaFormats.normalizePlaybackMimeType("movie.mkv", "application/x-matroska"))
+            .isEqualTo("video/x-matroska")
+        assertThat(MediaFormats.normalizePlaybackMimeType("movie.mkv", "video/mkv"))
+            .isEqualTo("video/x-matroska")
+        assertThat(MediaFormats.normalizePlaybackMimeType("movie.mkv", "application/octet-stream"))
+            .isNull()
+        assertThat(MediaFormats.normalizePlaybackMimeType("audio.mka", "audio/mka"))
+            .isEqualTo("audio/x-matroska")
+        assertThat(MediaFormats.normalizePlaybackMimeType("https://example.com/live.m3u8", "application/octet-stream"))
+            .isEqualTo("application/x-mpegURL")
+        assertThat(MediaFormats.extensionForMimeType("application/x-matroska")).isEqualTo("mkv")
+        assertThat(MediaFormats.extensionForMimeType("audio/x-matroska")).isEqualTo("mka")
     }
 }
