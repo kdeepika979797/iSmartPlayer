@@ -79,7 +79,9 @@ data class PlaybackUiState(
     val activeLyricIndex: Int = -1,
     val lyricsSearching: Boolean = false,
     val lyricsSearchResults: List<LyricsCandidate> = emptyList(),
-    val lyricsSearchError: String? = null
+    val lyricsSearchError: String? = null,
+    val liveCaption: com.ismartplayer.core.asr.LiveCaptionUiState = com.ismartplayer.core.asr.LiveCaptionUiState(),
+    val asrGeneration: com.ismartplayer.core.asr.AsrGenerationUiState = com.ismartplayer.core.asr.AsrGenerationUiState()
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f

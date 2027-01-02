@@ -58,6 +58,11 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
+import com.ismartplayer.core.asr.AsrCatalogState
+import com.ismartplayer.core.asr.AsrPackStatus
+import com.ismartplayer.core.asr.TinyAsrConstants
+import com.ismartplayer.core.asr.TinyAsrFormatters
+import com.ismartplayer.core.asr.TinyAsrModelManager
 import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.DecoderCapabilityInspector
 import com.ismartplayer.core.datastore.SmartPlayerPreferences
@@ -84,7 +89,8 @@ class SettingsViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val mediaRepository: MediaRepository,
     private val libraryStateRepository: LibraryStateRepository,
-    private val subtitleDownloadRepository: SubtitleDownloadRepository
+    private val subtitleDownloadRepository: SubtitleDownloadRepository,
+    val tinyAsrModelManager: TinyAsrModelManager
 ) : ViewModel() {
 
     val prefs: StateFlow<SmartPlayerPreferences> = settingsRepository.preferences
@@ -93,6 +99,8 @@ class SettingsViewModel @Inject constructor(
     val excludedFolders: StateFlow<List<String>> = mediaRepository.observeExcludedFolderPaths()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val asrCatalog: StateFlow<AsrCatalogState> = tinyAsrModelManager.catalogState
+
     val message = MutableStateFlow<String?>(null)
 
     fun update(transform: (SmartPlayerPreferences) -> SmartPlayerPreferences) {
@@ -100,6 +108,35 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearMessage() { message.value = null }
+
+    fun refreshAsrCatalog() {
+        viewModelScope.launch {
+            tinyAsrModelManager.refreshManifest()
+                .onSuccess { message.value = "TinyASR language catalog refreshed" }
+                .onFailure { message.value = "Catalog refresh failed: ${it.message}" }
+        }
+    }
+
+    fun downloadAsrPack(packId: String) {
+        viewModelScope.launch {
+            tinyAsrModelManager.downloadPack(packId)
+                .onSuccess { message.value = "Downloaded $packId" }
+                .onFailure { message.value = "Download failed: ${it.message}" }
+        }
+    }
+
+    fun deleteAsrPack(packId: String) {
+        viewModelScope.launch {
+            tinyAsrModelManager.deletePack(packId)
+                .onSuccess { message.value = "Removed $packId" }
+                .onFailure { message.value = "Delete failed: ${it.message}" }
+        }
+    }
+
+    fun unloadAsrModel() {
+        tinyAsrModelManager.releaseLoadedModels()
+        message.value = "Unloaded TinyASR model from memory"
+    }
 
     fun rescan() {
         viewModelScope.launch {
@@ -274,7 +311,7 @@ fun SettingsScreen(
             item { SettingsGroupTitle("Subtitles") }
             item {
                 SettingsCard {
-                    LinkRow("Subtitle Settings & Online Downloads", "Font, color, position, encoding, OpenSubtitles API key", Icons.Rounded.Subtitles, onOpenSubtitleSettings)
+                    LinkRow("Subtitle Settings & Online Downloads", "Font, color, TinyASR AI packs, OpenSubtitles API key", Icons.Rounded.Subtitles, onOpenSubtitleSettings)
                 }
             }
 
@@ -380,10 +417,12 @@ fun SubtitleSettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val prefs by viewModel.prefs.collectAsStateWithLifecycle()
+    val asrCatalog by viewModel.asrCatalog.collectAsStateWithLifecycle()
     val msg by viewModel.message.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     var apiKey by remember { mutableStateOf("") }
     var defaultLang by remember { mutableStateOf(prefs.defaultSubtitleLanguage) }
+    var showAllPacks by remember { mutableStateOf(false) }
 
     LaunchedEffect(msg) { msg?.let { snackbar.showSnackbar(it); viewModel.clearMessage() } }
 
@@ -443,6 +482,147 @@ fun SubtitleSettingsScreen(
             }
             item {
                 SettingsCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Offline AI Captions (TinyASR)", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = if (asrCatalog.nativeAvailable) {
+                                    "Engine Ready (v${asrCatalog.libraryVersion}, arm64-v8a) • 100% on-device, zero API key"
+                                } else {
+                                    "Native library unavailable on this ABI (requires arm64-v8a device build)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (asrCatalog.nativeAvailable) Color(0xFF22C55E) else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                    if (asrCatalog.totalDiskBytes > 0L) {
+                        Text(
+                            text = "Downloaded models: ${Formatters.formatFileSize(asrCatalog.totalDiskBytes)}" +
+                                (asrCatalog.loadedPackName?.let { " • Active in RAM: $it" } ?: ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "Tip: Great for video dialogue & podcasts. For studio songs, keep LRCLIB primary — TinyASR lyrics are Beta because Silero VAD skips loud music.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (asrCatalog.installedLanguageCodes.isNotEmpty()) {
+                        Text("Recognition Language", style = MaterialTheme.typography.labelLarge)
+                        val langChoices = buildList {
+                            if (asrCatalog.hasLidInstalled) add(TinyAsrConstants.AUTO_LANGUAGE)
+                            addAll(asrCatalog.installedLanguageCodes)
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(langChoices) { code ->
+                                FilterChip(
+                                    selected = prefs.asrLanguageSelection.equals(code, ignoreCase = true),
+                                    onClick = { viewModel.update { p -> p.copy(asrLanguageSelection = code) } },
+                                    label = { Text(TinyAsrFormatters.friendlyLanguageName(code)) }
+                                )
+                            }
+                        }
+                    }
+                    Text("Accuracy / Speed", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = prefs.asrBeamWidth <= 1,
+                            onClick = { viewModel.update { p -> p.copy(asrBeamWidth = 1) } },
+                            label = { Text("Fast (Greedy)") }
+                        )
+                        FilterChip(
+                            selected = prefs.asrBeamWidth > 1,
+                            onClick = { viewModel.update { p -> p.copy(asrBeamWidth = 4) } },
+                            label = { Text("Accurate (Beam 4)") }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = viewModel::refreshAsrCatalog,
+                            enabled = !asrCatalog.isRefreshing,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(if (asrCatalog.isRefreshing) "Refreshing…" else "Refresh Catalog")
+                        }
+                        if (asrCatalog.loadedPackName != null) {
+                            OutlinedButton(onClick = viewModel::unloadAsrModel) {
+                                Text("Free RAM")
+                            }
+                        }
+                    }
+                    HorizontalDivider()
+                    val visiblePacks = if (showAllPacks) asrCatalog.packs else asrCatalog.packs.take(10)
+                    visiblePacks.forEach { pack ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(pack.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = if (pack.status == AsrPackStatus.INSTALLED) {
+                                                "${pack.languageLabels} • ${Formatters.formatFileSize(pack.installedSizeBytes)}"
+                                            } else {
+                                                "${pack.languageLabels} • ${pack.approxSizeLabel}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    when (pack.status) {
+                                        AsrPackStatus.INSTALLED -> TextButton(onClick = { viewModel.deleteAsrPack(pack.id) }) {
+                                            Text("Delete", color = MaterialTheme.colorScheme.error)
+                                        }
+                                        AsrPackStatus.DOWNLOADING -> Text(
+                                            "${(pack.downloadProgress * 100).toInt()}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        else -> OutlinedButton(onClick = { viewModel.downloadAsrPack(pack.id) }) {
+                                            Text(if (pack.status == AsrPackStatus.ERROR) "Retry" else "Download")
+                                        }
+                                    }
+                                }
+                                if (pack.status == AsrPackStatus.DOWNLOADING) {
+                                    androidx.compose.material3.LinearProgressIndicator(
+                                        progress = { pack.downloadProgress.coerceIn(0f, 1f) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                                if (pack.errorMessage != null) {
+                                    Text(pack.errorMessage!!, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                    if (asrCatalog.packs.size > 10) {
+                        TextButton(
+                            onClick = { showAllPacks = !showAllPacks },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (showAllPacks) "Show fewer packs" else "Show all ${asrCatalog.packs.size} packs")
+                        }
+                    }
+                }
+            }
+            item {
+                SettingsCard {
                     Text("Online Subtitles (OpenSubtitles API Key)", style = MaterialTheme.typography.titleMedium)
                     Text(
                         "Current: ${viewModel.maskedApiKey().ifBlank { "Not set" }}. Stored encrypted in Android Keystore.",
@@ -485,11 +665,16 @@ fun AboutScreen(onBack: () -> Unit) {
                     Text("iSmartPlayer v1.0.0", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text("com.ismartplayer.video • 100% Free • Ad-Free • Offline-First", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        "Privacy Promise: Zero ads, zero subscriptions, zero tracking, zero analytics, zero cloud media uploads. Internet permission is used strictly when you initiate network streaming (HTTP/HLS/DASH/RTSP/SMB/WebDAV/FTP) or subtitle downloads.",
+                        "Privacy Promise: Zero ads, zero subscriptions, zero tracking, zero analytics, zero cloud media uploads. Internet permission is used strictly when you initiate network streaming (HTTP/HLS/DASH/RTSP/SMB/WebDAV/FTP), subtitle downloads, or on-demand TinyASR language pack downloads.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
                         "Decoder & Licensing Note: Playback combines AndroidX Media3 (Apache 2.0), device MediaCodec hardware/software decoders, and NextLib Media3 FFmpeg extensions (nextlib-media3ext 1.9.3-0.12.0, GPL-3.0) bundling FFmpeg (LGPL-3.0-or-later) software fallback decoders (AAC, MP3/MP2/MP1, AC-3, E-AC-3, TrueHD, DTS/DTS-HD, Vorbis, Opus, FLAC, ALAC, AMR-NB/WB, PCM µ-law/A-law, H.264, H.265/HEVC, MPEG/MPEG-2, VP8, VP9). Other codecs (e.g. AV1, VC-1, WMA, DivX) depend on device MediaCodec support.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "On-Device AI Captions: Optional TinyASR engine & models by TelegramMessenger / dkaraush (Apache License 2.0, pinned commit ${TinyAsrConstants.PINNED_UPSTREAM_COMMIT.take(7)}), Silero VAD (MIT License), trained primarily on YODAS v3 (CC BY 3.0). Audio is processed 100% locally on-device.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

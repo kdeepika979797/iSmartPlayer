@@ -83,6 +83,7 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BrightnessHigh
@@ -566,16 +567,28 @@ fun VideoPlayerScreen(
 
         // 2. Un-Zoomed Subtitle Layer (keeps subtitles crisp and centered at any zoom level!)
         if (state.subtitlesEnabled && !state.audioOnlyMode) {
-            if (state.hasRichAssOverlay) {
+            val showLiveAi = state.liveCaption.active && state.liveCaption.text.isNotBlank()
+            if (showLiveAi || state.hasRichAssOverlay) {
                 val composeFontFamily = when (prefs.subtitleFontFamily) {
                     "SERIF" -> FontFamily.Serif
                     "MONOSPACE" -> FontFamily.Monospace
                     else -> FontFamily.SansSerif
                 }
+                val cuesToRender = if (showLiveAi) {
+                    listOf(
+                        com.ismartplayer.playback.subtitle.StyledAssCue(
+                            startMs = 0L,
+                            endMs = Long.MAX_VALUE,
+                            spans = listOf(com.ismartplayer.playback.subtitle.AssTextSpan(text = state.liveCaption.text))
+                        )
+                    )
+                } else {
+                    state.styledAssCues
+                }
                 AssSubtitleOverlay(
-                    cues = state.styledAssCues,
+                    cues = cuesToRender,
                     fontSizeScale = (prefs.subtitleFontSizeSp / 18f).coerceIn(0.6f, 2.2f),
-                    useUserStyle = !state.isAssRichSubtitle,
+                    useUserStyle = showLiveAi || !state.isAssRichSubtitle,
                     userTextColor = Color(prefs.subtitleTextColor.toInt()),
                     userBgColor = Color(prefs.subtitleBgColor.toInt()),
                     userFontFamily = composeFontFamily,
@@ -1695,6 +1708,44 @@ fun VideoPlayerScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         FilterChip(
+                            selected = state.liveCaption.active,
+                            onClick = {
+                                viewModel.engineHolder.toggleLiveCaptions()
+                            },
+                            label = {
+                                Text(
+                                    when {
+                                        state.liveCaption.loadingModel -> "Loading AI…"
+                                        state.liveCaption.active -> "Live AI (On)"
+                                        else -> "Live AI"
+                                    }
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                            }
+                        )
+                    }
+                    item {
+                        FilterChip(
+                            selected = state.asrGeneration.generating,
+                            onClick = {
+                                if (state.asrGeneration.generating) {
+                                    viewModel.engineHolder.cancelAsrGeneration()
+                                } else {
+                                    viewModel.engineHolder.generateAiSubtitlesForCurrent()
+                                }
+                            },
+                            label = {
+                                Text(if (state.asrGeneration.generating) "Cancel AI .SRT" else "Gen .SRT (AI)")
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.AutoAwesome, null, modifier = Modifier.size(16.dp))
+                            }
+                        )
+                    }
+                    item {
+                        FilterChip(
                             selected = false,
                             onClick = { subtitlePickerLauncher.launch(arrayOf("*/*")) },
                             label = { Text("Pick File") },
@@ -1721,9 +1772,57 @@ fun VideoPlayerScreen(
                         FilterChip(
                             selected = false,
                             onClick = { showSubtitleSheet = false; onOpenSubtitleSettings() },
-                            label = { Text("Style") },
+                            label = { Text("Style / AI Packs") },
                             leadingIcon = { Icon(Icons.Rounded.Settings, null, modifier = Modifier.size(16.dp)) }
                         )
+                    }
+                }
+
+                if (state.liveCaption.active || state.liveCaption.errorMessage != null) {
+                    val isErr = state.liveCaption.errorMessage != null
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isErr) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = state.liveCaption.errorMessage
+                                    ?: state.liveCaption.statusMessage
+                                    ?: "Live AI captions active",
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f).padding(end = 8.dp)
+                            )
+                            if (isErr) {
+                                TextButton(onClick = { showSubtitleSheet = false; onOpenSubtitleSettings() }) {
+                                    Text("Get Packs")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (state.asrGeneration.generating || state.asrGeneration.errorMessage != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = state.asrGeneration.errorMessage
+                                ?: state.asrGeneration.statusMessage
+                                ?: "Generating offline .SRT…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (state.asrGeneration.errorMessage != null) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary
+                        )
+                        if (state.asrGeneration.generating) {
+                            LinearProgressIndicator(
+                                progress = { state.asrGeneration.progress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
 

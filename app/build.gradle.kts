@@ -139,6 +139,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:security"))
     implementation(project(":core:permissions"))
+    implementation(project(":core:asr"))
     implementation(project(":domain"))
     implementation(project(":data"))
     implementation(project(":playback"))

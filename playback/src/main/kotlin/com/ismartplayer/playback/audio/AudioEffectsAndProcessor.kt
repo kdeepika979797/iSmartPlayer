@@ -335,3 +335,66 @@ class AudioDelayAndMonoProcessor : BaseAudioProcessor() {
         private const val MAX_DELAY_MS = 2000L
     }
 }
+
+/**
+ * Non-mutating pass-through Media3 AudioProcessor that taps decoded PCM audio when live captions
+ * are active, downmixes/resamples to 16 kHz mono float via [com.ismartplayer.core.asr.PcmResampler],
+ * and forwards samples to a non-blocking consumer without altering playback audio.
+ */
+@UnstableApi
+class LiveCaptionAudioTapProcessor : BaseAudioProcessor() {
+
+    @Volatile var isTapEnabled: Boolean = false
+    @Volatile var onPcm16kReady: ((FloatArray) -> Unit)? = null
+
+    private val resampler = com.ismartplayer.core.asr.PcmResampler()
+    private var scratch: ByteArray = ByteArray(0)
+    private var isFloatPcm: Boolean = false
+
+    override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
+        return when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT -> {
+                isFloatPcm = false
+                resampler.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+                inputAudioFormat
+            }
+            C.ENCODING_PCM_FLOAT -> {
+                isFloatPcm = true
+                resampler.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
+                inputAudioFormat
+            }
+            else -> AudioProcessor.AudioFormat.NOT_SET
+        }
+    }
+
+    override fun onFlush() {
+        resampler.reset()
+    }
+
+    override fun queueInput(inputBuffer: ByteBuffer) {
+        val remaining = inputBuffer.remaining()
+        if (remaining == 0) return
+
+        val callback = onPcm16kReady
+        if (isTapEnabled && callback != null) {
+            val savedPos = inputBuffer.position()
+            if (scratch.size < remaining) scratch = ByteArray(remaining)
+            inputBuffer.get(scratch, 0, remaining)
+            inputBuffer.position(savedPos)
+
+            val mono16k = if (isFloatPcm) {
+                resampler.pcmFloatBytesToMono16k(scratch, 0, remaining)
+            } else {
+                resampler.pcm16BytesToMono16k(scratch, 0, remaining)
+            }
+            if (mono16k.isNotEmpty()) {
+                callback(mono16k)
+            }
+        }
+
+        val outBuf = replaceOutputBuffer(remaining)
+        outBuf.put(inputBuffer)
+        outBuf.flip()
+    }
+}
+

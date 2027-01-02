@@ -40,8 +40,11 @@ import com.ismartplayer.domain.repository.MediaRepository
 import com.ismartplayer.domain.repository.NetworkRepository
 import com.ismartplayer.domain.usecase.GetResumePositionUseCase
 import com.ismartplayer.domain.usecase.SavePlaybackProgressUseCase
+import com.ismartplayer.core.asr.TinyAsrConstants
+import com.ismartplayer.core.asr.TinyAsrEngine
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
+import com.ismartplayer.playback.audio.LiveCaptionAudioTapProcessor
 import com.ismartplayer.playback.lyrics.LrclibClient
 import com.ismartplayer.playback.lyrics.LyricsCandidate
 import com.ismartplayer.playback.lyrics.LyricsLoader
@@ -88,7 +91,8 @@ class PlaybackEngineHolder @Inject constructor(
     private val mediaRepository: MediaRepository,
     private val networkRepository: NetworkRepository,
     private val saveProgressUseCase: SavePlaybackProgressUseCase,
-    private val getResumePositionUseCase: GetResumePositionUseCase
+    private val getResumePositionUseCase: GetResumePositionUseCase,
+    val tinyAsrEngine: TinyAsrEngine
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -96,6 +100,7 @@ class PlaybackEngineHolder @Inject constructor(
     val playerFlow: StateFlow<ExoPlayer?> = _playerFlow.asStateFlow()
 
     private var audioProcessor: AudioDelayAndMonoProcessor? = null
+    private var liveCaptionTap: LiveCaptionAudioTapProcessor? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var tickerJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -112,6 +117,20 @@ class PlaybackEngineHolder @Inject constructor(
 
     private val _uiState = MutableStateFlow(PlaybackUiState())
     val uiState: StateFlow<PlaybackUiState> = _uiState.asStateFlow()
+
+    init {
+        scope.launch {
+            tinyAsrEngine.liveState.collect { live ->
+                liveCaptionTap?.isTapEnabled = live.active
+                _uiState.update { it.copy(liveCaption = live) }
+            }
+        }
+        scope.launch {
+            tinyAsrEngine.generationState.collect { gen ->
+                _uiState.update { it.copy(asrGeneration = gen) }
+            }
+        }
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -154,6 +173,9 @@ class PlaybackEngineHolder @Inject constructor(
                 lyricsLoadedForUri = null
             }
 
+            if (!isPlaylistReset && _uiState.value.liveCaption.active) {
+                tinyAsrEngine.resetLiveSessionForSeek()
+            }
             _uiState.update {
                 it.copy(
                     currentIndex = index,
@@ -313,8 +335,15 @@ class PlaybackEngineHolder @Inject constructor(
         }
     }
 
-    fun attachPlayer(player: ExoPlayer, processor: AudioDelayAndMonoProcessor) {
+    fun attachPlayer(
+        player: ExoPlayer,
+        processor: AudioDelayAndMonoProcessor,
+        liveTap: LiveCaptionAudioTapProcessor? = null
+    ) {
         audioProcessor = processor
+        liveCaptionTap = liveTap
+        liveTap?.onPcm16kReady = { mono16k -> tinyAsrEngine.enqueueLivePcm(mono16k) }
+        liveTap?.isTapEnabled = _uiState.value.liveCaption.active
         _playerFlow.value?.removeListener(playerListener)
         _playerFlow.value = player
         player.addListener(playerListener)
@@ -328,6 +357,10 @@ class PlaybackEngineHolder @Inject constructor(
 
     fun detachPlayer() {
         persistCurrentProgress(force = true)
+        tinyAsrEngine.stopLiveCaptions()
+        liveCaptionTap?.isTapEnabled = false
+        liveCaptionTap?.onPcm16kReady = null
+        liveCaptionTap = null
         tickerJob?.cancel()
         tickerJob = null
         autoPlayCountdownJob?.cancel()
@@ -483,6 +516,9 @@ class PlaybackEngineHolder @Inject constructor(
         val max = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, max)
         player.seekTo(target)
+        if (_uiState.value.liveCaption.active) {
+            tinyAsrEngine.resetLiveSessionForSeek()
+        }
         val assCues = activeAssScript?.activeCuesAt(target, _uiState.value.subtitleDelayMs).orEmpty()
         _uiState.update { it.copy(positionMs = target, styledAssCues = assCues) }
     }
@@ -628,6 +664,9 @@ class PlaybackEngineHolder @Inject constructor(
     fun selectSubtitleTrack(option: TrackOption?) {
         val player = _playerFlow.value ?: return
         subtitleAttachJob?.cancel()
+        if (_uiState.value.liveCaption.active) {
+            stopLiveCaptions()
+        }
         if (option == null) {
             activeAssScript = null
             activeExternalSubtitleLabel = null
@@ -1422,6 +1461,113 @@ class PlaybackEngineHolder @Inject constructor(
                     audioChannels = af?.channelCount?.takeIf { c -> c > 0 } ?: 0
                 )
             )
+        }
+    }
+
+    fun toggleLiveCaptions(languageOverride: String? = null) {
+        if (_uiState.value.liveCaption.active) {
+            stopLiveCaptions()
+            return
+        }
+        val item = _uiState.value.currentItem ?: return
+        scope.launch {
+            val prefs = preferencesDataSource.preferences.first()
+            val lang = languageOverride?.takeIf { it.isNotBlank() } ?: prefs.asrLanguageSelection
+            // Disable competing subtitle tracks cleanly while live AI captions run.
+            _uiState.update { it.copy(subtitlesEnabled = true) }
+            tinyAsrEngine.startLiveCaptions(
+                requestedLanguage = lang,
+                beamWidth = prefs.asrBeamWidth,
+                contextTitle = item.title
+            )
+        }
+    }
+
+    fun stopLiveCaptions() {
+        tinyAsrEngine.stopLiveCaptions()
+        liveCaptionTap?.isTapEnabled = false
+    }
+
+    fun cancelAsrGeneration() {
+        tinyAsrEngine.cancelGeneration()
+    }
+
+    fun generateAiSubtitlesForCurrent(languageOverride: String? = null) {
+        val item = _uiState.value.currentItem ?: return
+        scope.launch {
+            val prefs = preferencesDataSource.preferences.first()
+            val lang = languageOverride?.takeIf { it.isNotBlank() } ?: prefs.asrLanguageSelection
+            tinyAsrEngine.generateSubtitlesToSrt(
+                mediaUri = item.uri,
+                mediaTitle = item.title,
+                requestedLanguage = lang,
+                beamWidth = prefs.asrBeamWidth
+            ) { result ->
+                scope.launch {
+                    result.onSuccess { srtFile ->
+                        attachExternalSubtitle(
+                            uriString = Uri.fromFile(srtFile).toString(),
+                            label = "TinyASR (${srtFile.nameWithoutExtension.substringAfterLast('_')})",
+                            debounceMs = 0L
+                        )
+                        _uiState.update {
+                            it.copy(subtitleStatusBanner = "Generated & applied AI subtitles (${srtFile.name})")
+                        }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(subtitleStatusBanner = err.message ?: "AI subtitle generation failed")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun generateAiLyricsForCurrent(languageOverride: String? = null) {
+        val item = _uiState.value.currentItem ?: return
+        val targetUri = item.uri
+        scope.launch {
+            val prefs = preferencesDataSource.preferences.first()
+            val lang = languageOverride?.takeIf { it.isNotBlank() } ?: prefs.asrLanguageSelection
+            _uiState.update { it.copy(lyricsLoading = true, lyricsError = null) }
+            tinyAsrEngine.generateLyricsToLrc(
+                mediaUri = item.uri,
+                mediaTitle = item.title,
+                requestedLanguage = lang,
+                beamWidth = prefs.asrBeamWidth
+            ) { result ->
+                scope.launch {
+                    result.onSuccess { lrcFile ->
+                        val parsed = withContext(Dispatchers.IO) {
+                            LyricsLoader.loadFromUri(context, Uri.fromFile(lrcFile), lrcFile.name)
+                        }
+                        if (parsed != null && _uiState.value.currentItem?.uri == targetUri) {
+                            lyricsLoadedForUri = targetUri
+                            val labeled = parsed.copy(sourceLabel = "TinyASR AI (Beta)")
+                            _uiState.update {
+                                it.copy(
+                                    lyrics = labeled,
+                                    lyricsLoading = false,
+                                    lyricsError = null,
+                                    lyricsOffsetMs = 0L,
+                                    activeLyricIndex = labeled.activeLineIndex(it.positionMs, 0L)
+                                )
+                            }
+                        } else {
+                            _uiState.update {
+                                it.copy(lyricsLoading = false, lyricsError = "Generated .lrc file could not be parsed.")
+                            }
+                        }
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                lyricsLoading = false,
+                                lyricsError = err.message ?: "AI lyrics generation failed"
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 

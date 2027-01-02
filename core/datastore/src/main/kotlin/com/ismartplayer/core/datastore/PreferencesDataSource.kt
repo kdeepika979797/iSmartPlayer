@@ -71,6 +71,8 @@ data class SmartPlayerPreferences(
     val subtitleEncoding: String = "UTF-8",
     val subtitleAutoDetectExternal: Boolean = true,
     val subtitleDelayMs: Long = 0L,
+    val asrLanguageSelection: String = "en", // "auto" or language code like "en", "hi", "te"
+    val asrBeamWidth: Int = 1, // 1 = fast greedy, 4 = higher accuracy
 
     // Library
     val showHiddenFolders: Boolean = false,
@@ -146,6 +148,8 @@ class PreferencesDataSource @Inject constructor(
         val SUB_ENCODING = stringPreferencesKey("sub_encoding")
         val SUB_AUTO_DETECT = booleanPreferencesKey("sub_auto_detect")
         val SUB_DELAY = longPreferencesKey("sub_delay")
+        val ASR_LANGUAGE = stringPreferencesKey("asr_language")
+        val ASR_BEAM_WIDTH = intPreferencesKey("asr_beam_width")
 
         val SHOW_HIDDEN_FOLDERS = booleanPreferencesKey("show_hidden_folders")
         val AUTO_THUMBNAILS = booleanPreferencesKey("auto_thumbnails")
@@ -211,6 +215,8 @@ class PreferencesDataSource @Inject constructor(
             subtitleEncoding = p[Keys.SUB_ENCODING] ?: "UTF-8",
             subtitleAutoDetectExternal = p[Keys.SUB_AUTO_DETECT] ?: true,
             subtitleDelayMs = p[Keys.SUB_DELAY] ?: 0L,
+            asrLanguageSelection = p[Keys.ASR_LANGUAGE] ?: "en",
+            asrBeamWidth = p[Keys.ASR_BEAM_WIDTH] ?: 1,
             showHiddenFolders = p[Keys.SHOW_HIDDEN_FOLDERS] ?: false,
             autoGenerateThumbnails = p[Keys.AUTO_THUMBNAILS] ?: true,
             defaultSortOrder = p[Keys.DEFAULT_SORT_ORDER] ?: "DATE_ADDED",
@@ -274,6 +280,8 @@ class PreferencesDataSource @Inject constructor(
                 subtitleEncoding = p[Keys.SUB_ENCODING] ?: "UTF-8",
                 subtitleAutoDetectExternal = p[Keys.SUB_AUTO_DETECT] ?: true,
                 subtitleDelayMs = p[Keys.SUB_DELAY] ?: 0L,
+                asrLanguageSelection = p[Keys.ASR_LANGUAGE] ?: "en",
+                asrBeamWidth = p[Keys.ASR_BEAM_WIDTH] ?: 1,
                 showHiddenFolders = p[Keys.SHOW_HIDDEN_FOLDERS] ?: false,
                 autoGenerateThumbnails = p[Keys.AUTO_THUMBNAILS] ?: true,
                 defaultSortOrder = p[Keys.DEFAULT_SORT_ORDER] ?: "DATE_ADDED",
@@ -333,6 +341,8 @@ class PreferencesDataSource @Inject constructor(
             p[Keys.SUB_ENCODING] = next.subtitleEncoding
             p[Keys.SUB_AUTO_DETECT] = next.subtitleAutoDetectExternal
             p[Keys.SUB_DELAY] = next.subtitleDelayMs
+            p[Keys.ASR_LANGUAGE] = next.asrLanguageSelection.trim().ifBlank { "en" }
+            p[Keys.ASR_BEAM_WIDTH] = next.asrBeamWidth.coerceIn(1, 4)
             p[Keys.SHOW_HIDDEN_FOLDERS] = next.showHiddenFolders
             p[Keys.AUTO_THUMBNAILS] = next.autoGenerateThumbnails
             p[Keys.DEFAULT_SORT_ORDER] = next.defaultSortOrder

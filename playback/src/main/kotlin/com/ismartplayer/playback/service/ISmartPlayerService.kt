@@ -26,6 +26,7 @@ import com.ismartplayer.domain.repository.NetworkRepository
 import com.ismartplayer.domain.repository.PrivateFolderRepository
 import com.ismartplayer.playback.audio.AudioDelayAndMonoProcessor
 import com.ismartplayer.playback.audio.AudioEffectsManager
+import com.ismartplayer.playback.audio.LiveCaptionAudioTapProcessor
 import com.ismartplayer.playback.controller.PlaybackEngineHolder
 import com.ismartplayer.playback.datasource.CompositeDataSourceFactory
 import dagger.hilt.android.AndroidEntryPoint
@@ -54,6 +55,7 @@ class ISmartPlayerService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
     private val audioProcessor = AudioDelayAndMonoProcessor()
+    private val liveCaptionTap = LiveCaptionAudioTapProcessor()
 
     override fun onCreate() {
         super.onCreate()
@@ -79,7 +81,7 @@ class ISmartPlayerService : MediaSessionService() {
         engineHolder.registerDecoderRebuilder { preferSoftware ->
             rebuildPlayer(preferSoftware)
         }
-        engineHolder.attachPlayer(player, audioProcessor)
+        engineHolder.attachPlayer(player, audioProcessor, liveCaptionTap)
     }
 
     private fun buildExoPlayer(prefs: SmartPlayerPreferences, preferSoftware: Boolean): ExoPlayer {
@@ -92,7 +94,7 @@ class ISmartPlayerService : MediaSessionService() {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(audioProcessor))
+                    .setAudioProcessors(arrayOf(audioProcessor, liveCaptionTap))
                     .build()
             }
         }.apply {

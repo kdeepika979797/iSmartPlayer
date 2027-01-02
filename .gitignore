@@ -16,3 +16,5 @@ captures/
 *.jks
 google-services.json
 .DS_Store
+core/asr/src/main/cpp/prebuilt/
+

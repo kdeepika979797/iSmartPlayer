@@ -56,6 +56,7 @@ dependencies {
     implementation(project(":core:datastore"))
     implementation(project(":core:security"))
     implementation(project(":core:permissions"))
+    api(project(":core:asr"))
     implementation(project(":domain"))
 
     testImplementation(libs.junit)

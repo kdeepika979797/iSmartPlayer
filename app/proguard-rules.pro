@@ -39,3 +39,8 @@
 -keep class androidx.media3.decoder.VideoDecoderOutputBuffer { *; }
 -keep class io.github.anilbeesetti.nextlib.** { *; }
 -dontwarn io.github.anilbeesetti.nextlib.**
+
+# TinyASR on-device speech recognition JNI bridge
+-keep class com.ismartplayer.core.asr.TinyAsrNative { *; }
+-dontwarn com.ismartplayer.core.asr.TinyAsrNative
+

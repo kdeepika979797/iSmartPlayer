@@ -543,6 +543,11 @@ fun MusicPlayerScreen(
                         onRemoveLyrics = viewModel.engineHolder::removeLyrics,
                         onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
                         onResetOffset = viewModel.engineHolder::resetLyricsOffset,
+                        onGenerateAiLyrics = { viewModel.engineHolder.generateAiLyricsForCurrent() },
+                        aiGenerating = state.asrGeneration.generating,
+                        aiProgress = state.asrGeneration.progress,
+                        aiStatus = state.asrGeneration.statusMessage,
+                        onCancelAi = viewModel.engineHolder::cancelAsrGeneration,
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {

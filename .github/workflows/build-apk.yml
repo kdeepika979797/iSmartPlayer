@@ -2,7 +2,7 @@ name: Build iSmartPlayer APKs
 
 on:
   push:
-    branches: [ main, master, prod, qa, QA, dev, Dev ]
+    branches: [ main, master, prod, qa, QA, dev, Dev, 'feature/**' ]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +24,16 @@ jobs:
               APP_ENV="dev"
               ENV_DISPLAY="Dev"
               RELEASE_TAG="v1.0.0-dev.${{ github.run_number }}"
+              IS_PRERELEASE="true"
+              RELEASE_PKG="com.ismartplayer.video.dev"
+              DEBUG_PKG="com.ismartplayer.video.dev.debug"
+              DEBUG_APK="iSmartPlayer-v1.0.0-dev-debug.apk"
+              RELEASE_APK="iSmartPlayer-v1.0.0-dev-release.apk"
+              ;;
+            feature/*)
+              APP_ENV="dev"
+              ENV_DISPLAY="Feature Preview"
+              RELEASE_TAG="v1.0.0-feat.${{ github.run_number }}"
               IS_PRERELEASE="true"
               RELEASE_PKG="com.ismartplayer.video.dev"
               DEBUG_PKG="com.ismartplayer.video.dev.debug"
@@ -69,12 +79,49 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android API 36 Platform
+      - name: Install Android API 36 Platform, NDK r27, and CMake
         run: |
           SDKM=$(ls -1 "${ANDROID_HOME}/cmdline-tools/"*/bin/sdkmanager | sort -V | tail -n 1)
           echo "Using sdkmanager: $SDKM"
           yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" "platforms;android-36" "build-tools;35.0.0"
+          "$SDKM" "platforms;android-36" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Set up Rust toolchain for TinyASR
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache TinyASR arm64-v8a static library
+        id: tinyasr-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            core/asr/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+            core/asr/src/main/cpp/include/tinyasr.h
+            core/asr/src/main/cpp/include/tinylid.h
+          key: tinyasr-arm64-82df8aaa266baacd80f54f80459028dd24e55b31-ndk27.2.12479018
+
+      - name: Build TinyASR static library (arm64-v8a)
+        if: steps.tinyasr-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          TINYASR_COMMIT="82df8aaa266baacd80f54f80459028dd24e55b31"
+          NDK_HOME="${ANDROID_HOME}/ndk/27.2.12479018"
+          NDK_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          rm -rf "${RUNNER_TEMP}/tinyasr-src"
+          git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr.git "${RUNNER_TEMP}/tinyasr-src"
+          git -C "${RUNNER_TEMP}/tinyasr-src" checkout --detach "${TINYASR_COMMIT}"
+          export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
+          export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"
+          cargo build --manifest-path "${RUNNER_TEMP}/tinyasr-src/Cargo.toml" \
+            --release --features c-api --target aarch64-linux-android
+          mkdir -p core/asr/src/main/cpp/prebuilt/arm64-v8a core/asr/src/main/cpp/include
+          cp "${RUNNER_TEMP}/tinyasr-src/target/aarch64-linux-android/release/libtinyasr.a" \
+            core/asr/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
+          cp "${RUNNER_TEMP}/tinyasr-src/include/tinyasr.h" core/asr/src/main/cpp/include/tinyasr.h
+          cp "${RUNNER_TEMP}/tinyasr-src/include/tinylid.h" core/asr/src/main/cpp/include/tinylid.h
+          ls -lh core/asr/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
 
       - name: Cache Gradle packages
         uses: gradle/actions/setup-gradle@v6
@@ -156,6 +203,8 @@ jobs:
           test -n "$RELEASE_SRC" || { echo "Signed release APK not found"; ls -la app/build/outputs/apk/release; exit 1; }
           cp "$DEBUG_SRC" "dist-apks/${DEBUG_APK}"
           cp "$RELEASE_SRC" "dist-apks/${RELEASE_APK}"
+          echo "=== TinyASR native lib check ==="
+          unzip -l "dist-apks/${RELEASE_APK}" | grep "ismart_tinyasr"
           APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
           echo "=== Debug APK signature (${DEBUG_PKG}) ==="
           "$APKSIGNER" verify --print-certs "dist-apks/${DEBUG_APK}"
@@ -186,7 +235,8 @@ jobs:
           github.ref == 'refs/heads/qa' ||
           github.ref == 'refs/heads/QA' ||
           github.ref == 'refs/heads/dev' ||
-          github.ref == 'refs/heads/Dev'
+          github.ref == 'refs/heads/Dev' ||
+          startsWith(github.ref, 'refs/heads/feature/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

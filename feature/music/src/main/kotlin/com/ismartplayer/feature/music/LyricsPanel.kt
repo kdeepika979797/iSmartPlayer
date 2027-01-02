@@ -88,6 +88,11 @@ fun LyricsPanel(
     onRemoveLyrics: () -> Unit,
     onAdjustOffset: (Long) -> Unit,
     onResetOffset: () -> Unit,
+    onGenerateAiLyrics: (() -> Unit)? = null,
+    aiGenerating: Boolean = false,
+    aiProgress: Float = 0f,
+    aiStatus: String? = null,
+    onCancelAi: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -252,14 +257,34 @@ fun LyricsPanel(
                 contentAlignment = Alignment.Center
             ) {
                 when {
-                    isLoading -> {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    isLoading || aiGenerating -> {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.5.dp)
                             Text(
-                                text = "Searching lyrics…",
+                                text = if (aiGenerating) {
+                                    aiStatus ?: "Generating offline lyrics (Beta)…"
+                                } else {
+                                    "Searching lyrics…"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
+                            if (aiGenerating) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { aiProgress.coerceIn(0f, 1f) },
+                                    modifier = Modifier.fillMaxWidth(0.75f)
+                                )
+                                if (onCancelAi != null) {
+                                    TextButton(onClick = onCancelAi) {
+                                        Text("Cancel")
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -344,6 +369,23 @@ fun LyricsPanel(
                                 Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Search Lyrics (LRCLIB)", maxLines = 1)
+                            }
+                            if (onGenerateAiLyrics != null) {
+                                TextButton(onClick = onGenerateAiLyrics) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Lyrics,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Generate Offline Lyrics (Beta)", maxLines = 1)
+                                }
+                                Text(
+                                    text = "Uses TinyASR (speech-trained; best for clear vocals or acoustic tracks).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    textAlign = TextAlign.Center
+                                )
                             }
                             TextButton(onClick = onPickFile) {
                                 Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
