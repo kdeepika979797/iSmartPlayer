@@ -23,6 +23,15 @@ object AudioTrackFileDecoder {
 
     /**
      * Streams decoded mono 16 kHz float PCM arrays into [onChunk].
+     *
+     * @param startPositionMs optional start seek position for rolling lookahead playback decoding.
+     * @param vocalPreprocess when true, applies [VocalPreprocessor] (200–3800 Hz bandpass + gentle RMS AGC)
+     *                        before emitting audio chunks (music-mode `.lrc` generation only).
+     * @param currentPlaybackPositionMs optional supplier returning live playhead position (ms) so
+     *                                  rolling lookahead throttles decoding to at most [maxLeadMs] ahead.
+     * @param throttleWait optional wait hook replacing `Thread.sleep` so seek/stop wakes immediately.
+     * @param onTimelineBaseMs invoked once with the container timestamp base (ms) corresponding to
+     *                         the first emitted sample so callers can offset relative timestamps.
      * @param onChunk receives `(samples, sampleCount, progressFraction)`
      * @return total duration in milliseconds reported by the container (0 if unknown)
      */
@@ -30,6 +39,12 @@ object AudioTrackFileDecoder {
         context: Context,
         mediaUriString: String,
         isCancelled: () -> Boolean,
+        startPositionMs: Long = 0L,
+        vocalPreprocess: Boolean = false,
+        currentPlaybackPositionMs: (() -> Long)? = null,
+        maxLeadMs: Long = 45_000L,
+        throttleWait: ((Long) -> Unit)? = null,
+        onTimelineBaseMs: ((Long) -> Unit)? = null,
         onChunk: (FloatArray, Int, Float) -> Unit
     ): Long {
         val extractor = MediaExtractor()
@@ -66,6 +81,11 @@ object AudioTrackFileDecoder {
             } else 0L
 
             extractor.selectTrack(audioTrackIndex)
+            val seekRequested = startPositionMs > 0L
+            if (seekRequested) {
+                extractor.seekTo(startPositionMs * 1000L, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            }
+
             codec = MediaCodec.createDecoderByType(mime)
             codec.configure(trackFormat, null, null, 0)
             codec.start()
@@ -74,6 +94,7 @@ object AudioTrackFileDecoder {
                 sampleRateOrDefault(trackFormat),
                 channelsOrDefault(trackFormat)
             )
+            val vocalFilter = if (vocalPreprocess) VocalPreprocessor(SAMPLE_RATE_16K) else null
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
 
             fun applyOutputFormat(outFmt: MediaFormat) {
@@ -141,17 +162,34 @@ object AudioTrackFileDecoder {
                         if (!isCodecConfig && outBuf != null && bufferInfo.size > 0) {
                             val ptsUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
                             val originUs = timelineOriginUs ?: run {
-                                // Keep timeline anchored at 0 for normal songs/videos with intro/priming offset
-                                // so generated LRC/SRT matches ExoPlayer's 0-based position; rebase only if a
-                                // broadcast container (e.g. MPEG-TS) carries an arbitrary >60 s base timestamp.
-                                val base = if (ptsUs > MAX_INITIAL_LEAD_PAD_US) ptsUs else 0L
+                                // When seeking for rolling lookahead, rebase directly to the seeked frame's PTS
+                                // so TinyASR decodes from 0 without padding minutes of silence.
+                                // For full-file jobs, keep 0-based origin unless a broadcast PTS >60 s appears.
+                                val base = if (seekRequested || ptsUs > MAX_INITIAL_LEAD_PAD_US) ptsUs else 0L
                                 timelineOriginUs = base
+                                onTimelineBaseMs?.invoke(base / 1000L)
                                 base
                             }
                             val relativePtsUs = (ptsUs - originUs).coerceAtLeast(0L)
+                            val absoluteMediaMs = (originUs + relativePtsUs) / 1000L
                             val progress = if (durationUs > 0L) {
-                                (relativePtsUs.toFloat() / durationUs.toFloat()).coerceIn(0f, 0.99f)
+                                (absoluteMediaMs.toFloat() / (durationUs / 1000L).coerceAtLeast(1L).toFloat())
+                                    .coerceIn(0f, 0.99f)
                             } else 0f
+
+                            // Pace lookahead decoding so we stay ahead of playhead without pegging CPU/battery.
+                            if (currentPlaybackPositionMs != null) {
+                                while (!isCancelled() &&
+                                    (absoluteMediaMs - currentPlaybackPositionMs()) > maxLeadMs
+                                ) {
+                                    if (throttleWait != null) {
+                                        throttleWait(150L)
+                                    } else {
+                                        Thread.sleep(150L)
+                                    }
+                                }
+                                if (isCancelled()) error("Cancelled")
+                            }
 
                             // Pad silence when container PTS jumps ahead of decoded sample count (encoder skip or gap).
                             val expectedSample = (relativePtsUs * SAMPLE_RATE_16K.toLong()) / 1_000_000L
@@ -177,6 +215,7 @@ object AudioTrackFileDecoder {
                                     resampler.pcm16BytesToMono16k(rawCopy, 0, bufferInfo.size)
                             }
                             if (mono16k.isNotEmpty()) {
+                                vocalFilter?.processInPlace(mono16k, mono16k.size)
                                 onChunk(mono16k, mono16k.size, progress)
                                 pushedSamples16k += mono16k.size
                             }

@@ -99,7 +99,7 @@ jobs:
             core/asr/src/main/cpp/prebuilt/arm64-v8a/libtinyasr.a
             core/asr/src/main/cpp/include/tinyasr.h
             core/asr/src/main/cpp/include/tinylid.h
-          key: tinyasr-arm64-82df8aaa266baacd80f54f80459028dd24e55b31-ndk27.2.12479018
+          key: tinyasr-arm64-82df8aaa266baacd80f54f80459028dd24e55b31-vadpatch1-ndk27.2.12479018
 
       - name: Build TinyASR static library (arm64-v8a)
         if: steps.tinyasr-cache.outputs.cache-hit != 'true'
@@ -111,6 +111,7 @@ jobs:
           rm -rf "${RUNNER_TEMP}/tinyasr-src"
           git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr.git "${RUNNER_TEMP}/tinyasr-src"
           git -C "${RUNNER_TEMP}/tinyasr-src" checkout --detach "${TINYASR_COMMIT}"
+          python3 core/asr/patches/apply_tinyasr_patch.py "${RUNNER_TEMP}/tinyasr-src"
           export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android26-clang"
           export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
           export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android26-clang"

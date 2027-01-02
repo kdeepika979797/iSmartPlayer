@@ -53,6 +53,7 @@ class TinyAsrModelManager @Inject constructor(
 
     @Volatile private var loadedModelFileName: String? = null
     @Volatile private var loadedModelHandle: Long = 0L
+    @Volatile private var loadedHasPara: Boolean = false
     @Volatile private var loadedModelLanguages: List<String> = emptyList()
     @Volatile private var loadedLidHandle: Long = 0L
     private val handleLock = Any()
@@ -193,7 +194,7 @@ class TinyAsrModelManager @Inject constructor(
      * Loads the given language pack into native memory (replacing any previously loaded pack so peak
      * RAM stays bounded around ~100-120 MiB). Must be called on the dedicated ASR worker thread.
      */
-    fun ensureModelsLoadedFor(langCode: String): Result<Pair<Long, String>> {
+    fun ensureModelsLoadedFor(langCode: String, loadPara: Boolean = true): Result<Pair<Long, String>> {
         if (!TinyAsrNative.isAvailable) {
             return Result.failure(
                 IllegalStateException("TinyASR native library is unavailable on this device ABI (requires arm64-v8a).")
@@ -210,13 +211,21 @@ class TinyAsrModelManager @Inject constructor(
         if (!vadFile.exists() || vadFile.length() <= 0L) {
             return Result.failure(IllegalStateException("Silero VAD helper (~2 MB) is missing. Download it in Subtitle Settings → Offline AI Captions."))
         }
-        val paraFile = currentEntries.firstOrNull { it.helperCode == TinyAsrConstants.HELPER_PARA }
-            ?.let { File(modelsDir, it.unpackedFileName) }
-            ?.takeIf { it.exists() && it.length() > 0L }
+        val paraFile = if (loadPara) {
+            currentEntries.firstOrNull { it.helperCode == TinyAsrConstants.HELPER_PARA }
+                ?.let { File(modelsDir, it.unpackedFileName) }
+                ?.takeIf { it.exists() && it.length() > 0L }
+        } else {
+            null
+        }
+        val effectiveHasPara = paraFile != null
 
         val resolvedLang = resolveExactLanguageCode(entry, langCode)
         synchronized(handleLock) {
-            if (loadedModelHandle != 0L && loadedModelFileName == entry.unpackedFileName) {
+            if (loadedModelHandle != 0L &&
+                loadedModelFileName == entry.unpackedFileName &&
+                loadedHasPara == effectiveHasPara
+            ) {
                 return Result.success(loadedModelHandle to resolvedLang)
             }
             releaseLoadedModelsLocked()
@@ -232,6 +241,7 @@ class TinyAsrModelManager @Inject constructor(
                 }
                 loadedModelHandle = handle
                 loadedModelFileName = entry.unpackedFileName
+                loadedHasPara = effectiveHasPara
                 loadedModelLanguages = runCatching { TinyAsrNative.nativeGetModelLanguages(handle).toList() }
                     .getOrDefault(entry.languages)
                 publishState()
@@ -306,6 +316,7 @@ class TinyAsrModelManager @Inject constructor(
             runCatching { TinyAsrNative.nativeFreeModels(loadedModelHandle) }
             loadedModelHandle = 0L
             loadedModelFileName = null
+            loadedHasPara = false
             loadedModelLanguages = emptyList()
         }
     }

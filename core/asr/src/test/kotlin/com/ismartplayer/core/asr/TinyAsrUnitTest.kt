@@ -155,4 +155,98 @@ class TinyAsrUnitTest {
         assertThat(abs(out32[0] - 0.5f)).isLessThan(0.001f)
         assertThat(abs(out32[1] + 0.5f)).isLessThan(0.001f)
     }
+
+    private fun sineWave(freqHz: Double, amplitude: Float, sampleCount: Int, sampleRate: Int = 16_000): FloatArray =
+        FloatArray(sampleCount) { i ->
+            (amplitude * kotlin.math.sin(2.0 * kotlin.math.PI * freqHz * i / sampleRate)).toFloat()
+        }
+
+    private fun rms(samples: FloatArray, start: Int = 0): Float {
+        var sum = 0.0
+        val n = (samples.size - start).coerceAtLeast(1)
+        for (i in start until samples.size) {
+            sum += (samples[i] * samples[i]).toDouble()
+        }
+        return kotlin.math.sqrt(sum / n).toFloat()
+    }
+
+    @Test
+    fun vocalPreprocessor_attenuatesBassAndHissRelativeToVocalBand() {
+        val sr = 16_000
+        val len = 8_000 // 0.5 s
+        val low = sineWave(60.0, 0.25f, len, sr)
+        val vocal = sineWave(1_000.0, 0.25f, len, sr)
+        val hiss = sineWave(6_500.0, 0.25f, len, sr)
+
+        // Compare steady-state response after biquad settle (second half) with AGC disabled via fixed range.
+        val lowFilter = VocalPreprocessor(sr, minGain = 1.0f, maxGain = 1.0f)
+        val vocalFilter = VocalPreprocessor(sr, minGain = 1.0f, maxGain = 1.0f)
+        val hissFilter = VocalPreprocessor(sr, minGain = 1.0f, maxGain = 1.0f)
+
+        lowFilter.processInPlace(low)
+        vocalFilter.processInPlace(vocal)
+        hissFilter.processInPlace(hiss)
+
+        val lowRms = rms(low, len / 2)
+        val vocalRms = rms(vocal, len / 2)
+        val hissRms = rms(hiss, len / 2)
+
+        assertThat(vocalRms).isGreaterThan(0.14f)
+        assertThat(lowRms).isLessThan(vocalRms * 0.25f)
+        assertThat(hissRms).isLessThan(vocalRms * 0.45f)
+    }
+
+    @Test
+    fun vocalPreprocessor_boostsQuietVocalsWithoutAmplifyingSilence() {
+        val sr = 16_000
+        val quietVocal = sineWave(1_000.0, 0.05f, 4_000, sr)
+        val silence = FloatArray(4_000) { 0.0005f }
+
+        val vocalPrep = VocalPreprocessor(sr)
+        val inputRms = rms(quietVocal)
+        // Run two chunks so smoothed gain steps toward target.
+        val chunk2 = sineWave(1_000.0, 0.05f, 4_000, sr)
+        vocalPrep.processInPlace(quietVocal)
+        vocalPrep.processInPlace(chunk2)
+        assertThat(rms(chunk2, 1_000)).isGreaterThan(inputRms * 1.8f)
+
+        val silencePrep = VocalPreprocessor(sr)
+        silencePrep.processInPlace(silence)
+        assertThat(rms(silence, 1_000)).isLessThan(0.002f)
+    }
+
+    @Test
+    fun pcmChunkCoalescer_emitsExactBlocksAndResetsCleanly() {
+        val coalescer = PcmChunkCoalescer(targetChunkSamples = 5_120)
+        val emitted = mutableListOf<FloatArray>()
+
+        // Push 10 small 1,000-sample callbacks -> 1 full 5,120 block, 4,880 buffered.
+        repeat(10) { idx ->
+            coalescer.push(FloatArray(1_000) { idx.toFloat() }) { emitted.add(it) }
+        }
+        assertThat(emitted).hasSize(1)
+        assertThat(emitted[0]).hasLength(5_120)
+        assertThat(emitted[0][0]).isEqualTo(0f)
+        assertThat(emitted[0][5_119]).isEqualTo(5f)
+
+        // Reset discards partial tail.
+        coalescer.reset()
+        coalescer.push(FloatArray(1_000) { 9f }) { emitted.add(it) }
+        assertThat(emitted).hasSize(1)
+    }
+
+    @Test
+    fun lookaheadCueLookup_findsActiveCueAndReturnsNullInGaps() {
+        val segs = listOf(
+            AsrSubtitleSegment(1, 1_000L, 3_000L, "First line"),
+            AsrSubtitleSegment(2, 5_000L, 7_500L, "Second line"),
+            AsrSubtitleSegment(3, 8_000L, 10_000L, "Third line")
+        )
+        assertThat(LookaheadCueLookup.findActiveSegment(segs, 500L)).isNull()
+        assertThat(LookaheadCueLookup.findActiveSegment(segs, 1_000L)?.text).isEqualTo("First line")
+        assertThat(LookaheadCueLookup.findActiveSegment(segs, 4_000L)).isNull()
+        assertThat(LookaheadCueLookup.findActiveSegment(segs, 6_200L)?.text).isEqualTo("Second line")
+        assertThat(LookaheadCueLookup.findActiveSegment(segs, 12_000L)).isNull()
+    }
 }
+

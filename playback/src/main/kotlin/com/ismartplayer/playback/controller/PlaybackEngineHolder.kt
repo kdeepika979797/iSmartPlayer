@@ -121,7 +121,7 @@ class PlaybackEngineHolder @Inject constructor(
     init {
         scope.launch {
             tinyAsrEngine.liveState.collect { live ->
-                liveCaptionTap?.isTapEnabled = live.active
+                liveCaptionTap?.isTapEnabled = live.active && !live.usingLookahead
                 _uiState.update { it.copy(liveCaption = live) }
             }
         }
@@ -174,7 +174,20 @@ class PlaybackEngineHolder @Inject constructor(
             }
 
             if (!isPlaylistReset && _uiState.value.liveCaption.active) {
-                tinyAsrEngine.resetLiveSessionForSeek()
+                if (item != null) {
+                    scope.launch {
+                        val prefs = preferencesDataSource.preferences.first()
+                        tinyAsrEngine.startLiveCaptions(
+                            requestedLanguage = prefs.asrLanguageSelection,
+                            beamWidth = prefs.asrBeamWidth,
+                            contextTitle = item.title,
+                            mediaUri = item.uri,
+                            startPositionMs = 0L
+                        )
+                    }
+                } else {
+                    tinyAsrEngine.stopLiveCaptions()
+                }
             }
             _uiState.update {
                 it.copy(
@@ -343,7 +356,7 @@ class PlaybackEngineHolder @Inject constructor(
         audioProcessor = processor
         liveCaptionTap = liveTap
         liveTap?.onPcm16kReady = { mono16k -> tinyAsrEngine.enqueueLivePcm(mono16k) }
-        liveTap?.isTapEnabled = _uiState.value.liveCaption.active
+        liveTap?.isTapEnabled = _uiState.value.liveCaption.active && !_uiState.value.liveCaption.usingLookahead
         _playerFlow.value?.removeListener(playerListener)
         _playerFlow.value = player
         player.addListener(playerListener)
@@ -517,7 +530,7 @@ class PlaybackEngineHolder @Inject constructor(
         val target = positionMs.coerceIn(0L, max)
         player.seekTo(target)
         if (_uiState.value.liveCaption.active) {
-            tinyAsrEngine.resetLiveSessionForSeek()
+            tinyAsrEngine.resetLiveSessionForSeek(target)
         }
         val assCues = activeAssScript?.activeCuesAt(target, _uiState.value.subtitleDelayMs).orEmpty()
         _uiState.update { it.copy(positionMs = target, styledAssCues = assCues) }
@@ -1245,6 +1258,7 @@ class PlaybackEngineHolder @Inject constructor(
                         emptyList()
                     }
                     if (st.liveCaption.active) {
+                        tinyAsrEngine.updateLookaheadPosition(pos)
                         tinyAsrEngine.clearStaleLiveCaptionIfIdle(3000L)
                     }
                     val lyricPos = (pos - st.audioDelayMs.coerceAtLeast(0L)).coerceAtLeast(0L)
@@ -1482,7 +1496,9 @@ class PlaybackEngineHolder @Inject constructor(
             tinyAsrEngine.startLiveCaptions(
                 requestedLanguage = lang,
                 beamWidth = prefs.asrBeamWidth,
-                contextTitle = item.title
+                contextTitle = item.title,
+                mediaUri = item.uri,
+                startPositionMs = (_playerFlow.value?.currentPosition ?: 0L).coerceAtLeast(0L)
             )
         }
     }

@@ -31,11 +31,12 @@ static int pin_to_big_cores(void) {
     cpu_set_t set;
     CPU_ZERO(&set);
     for (int i = 0; i < n; i++) {
-        if (max > 0 && cap[i] * 10 >= max * 9) {
+        if (max > 0 && cap[i] * 10 >= max * 7) {
             CPU_SET(i, &set);
             big++;
         }
     }
+    if (big > 4) big = 4;
     if (big > 0) {
         sched_setaffinity(0, sizeof(set), &set);
     }
@@ -298,6 +299,23 @@ JNIEXPORT jfloat JNICALL
 Java_com_ismartplayer_core_asr_TinyAsrNative_nativeFileProgress(JNIEnv *env, jclass clazz, jlong fileHandle) {
     if (fileHandle == 0L) return -1.0f;
     return tinyasr_file_progress((const tinyasr_file *) (uintptr_t) fileHandle);
+}
+
+JNIEXPORT void JNICALL
+Java_com_ismartplayer_core_asr_TinyAsrNative_nativeFileSetVadThresholds(
+    JNIEnv *env,
+    jclass clazz,
+    jlong fileHandle,
+    jfloat vadOn,
+    jfloat vadOff
+) {
+    if (fileHandle != 0L) {
+        tinyasr_file_set_vad_thresholds(
+            (tinyasr_file *) (uintptr_t) fileHandle,
+            (float) vadOn,
+            (float) vadOff
+        );
+    }
 }
 
 JNIEXPORT void JNICALL

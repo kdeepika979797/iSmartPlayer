@@ -166,6 +166,7 @@ const char *tinyasr_file_lang(const tinyasr_file *f);
 const char *tinyasr_file_next(tinyasr_file *f);
 float tinyasr_file_progress(const tinyasr_file *f); /* 0..1 of audio pushed so far; -1 for NULL */
 float tinyasr_file_position(const tinyasr_file *f); /* decoded position in seconds; -1 for NULL */
+void tinyasr_file_set_vad_thresholds(tinyasr_file *f, float vad_on, float vad_off);
 void tinyasr_file_free(tinyasr_file *f);
 
 #ifdef __cplusplus

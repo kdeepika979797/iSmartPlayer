@@ -54,6 +54,7 @@ object TinyAsrNative {
     @JvmStatic external fun nativeFileFinish(fileHandle: Long)
     @JvmStatic external fun nativeFileNext(fileHandle: Long): String?
     @JvmStatic external fun nativeFileProgress(fileHandle: Long): Float
+    @JvmStatic external fun nativeFileSetVadThresholds(fileHandle: Long, vadOn: Float, vadOff: Float)
     @JvmStatic external fun nativeFileFree(fileHandle: Long)
 
     @JvmStatic external fun nativeLidLoad(lidPath: String, vadPath: String?, requestedThreads: Int): Long

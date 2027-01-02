@@ -86,6 +86,7 @@ data class AsrCatalogState(
 data class LiveCaptionUiState(
     val active: Boolean = false,
     val loadingModel: Boolean = false,
+    val usingLookahead: Boolean = false,
     val languageCode: String = "",
     val text: String = "",
     val statusMessage: String? = null,
