@@ -128,6 +128,61 @@ object SubtitleEngine {
                 }
             }
         } else if (uri.scheme == "content") {
+            // Scoped-storage MediaStore sibling lookup (finds Movie.srt, Movie.en.srt, etc.)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                runCatching {
+                    var relativePath: String? = null
+                    var displayName: String? = null
+                    context.contentResolver.query(
+                        uri,
+                        arrayOf(
+                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                            android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+                        ),
+                        null,
+                        null,
+                        null
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            relativePath = cursor.getString(0)
+                            displayName = cursor.getString(1)
+                        }
+                    }
+                    val folder = relativePath
+                    val fileBase = displayName?.let { Formatters.stripExtension(it).lowercase(Locale.ROOT) }.orEmpty()
+                    val matchBase = fileBase.ifBlank { baseName }
+                    if (!folder.isNullOrBlank() && matchBase.isNotBlank()) {
+                        val filesUri = android.provider.MediaStore.Files.getContentUri("external")
+                        context.contentResolver.query(
+                            filesUri,
+                            arrayOf(
+                                android.provider.MediaStore.MediaColumns._ID,
+                                android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+                            ),
+                            "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ? AND LOWER(${android.provider.MediaColumns.DISPLAY_NAME}) LIKE ?",
+                            arrayOf(folder, "${matchBase}%"),
+                            null
+                        )?.use { cursor ->
+                            while (cursor.moveToNext()) {
+                                val id = cursor.getLong(0)
+                                val name = cursor.getString(1) ?: continue
+                                if (MediaFormats.isSubtitleFile(name) &&
+                                    Formatters.stripExtension(name.lowercase(Locale.ROOT)).startsWith(matchBase)
+                                ) {
+                                    results.add(
+                                        ExternalSubtitleFile(
+                                            uri = android.content.ContentUris.withAppendedId(filesUri, id).toString(),
+                                            displayName = name,
+                                            formatLabel = Formatters.extensionOf(name).uppercase(Locale.ROOT),
+                                            mimeType = MediaFormats.subtitleMimeType(name)
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             runCatching {
                 val doc = DocumentFile.fromSingleUri(context, uri)
                 val parent = doc?.parentFile

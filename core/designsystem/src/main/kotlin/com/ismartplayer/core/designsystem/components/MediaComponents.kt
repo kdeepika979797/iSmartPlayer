@@ -760,7 +760,7 @@ fun MiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val barShape = MaterialTheme.shapes.large
-    val isGlass = LocalThemeAtmosphere.current.mode == AppThemeMode.LIQUID_GLASS
+    val isGlass = LocalThemeAtmosphere.current.mode.isGlassStyle
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -868,9 +868,15 @@ fun ThemeModePreviewCard(
         ),
         label = "themeCardScale"
     )
-    val isGlassCard = mode == AppThemeMode.LIQUID_GLASS
+    val isGlassCard = mode.isGlassStyle
+    val isLightGlassCard = isGlassCard && mode.isLightTheme
     val cardShape = if (mode.isConceptTheme) {
         when (mode) {
+            AppThemeMode.IOS_LIGHT_GLASS,
+            AppThemeMode.IOS_DARK_GLASS -> RoundedCornerShape(20.dp)
+            AppThemeMode.CLEAR_GLASS,
+            AppThemeMode.VISION_SPATIAL,
+            AppThemeMode.SAKURA_GLASS,
             AppThemeMode.LIQUID_GLASS -> RoundedCornerShape(22.dp)
             AppThemeMode.LATVERIA_DOOM -> androidx.compose.foundation.shape.CutCornerShape(12.dp)
             AppThemeMode.SPIDER_VERSE -> androidx.compose.foundation.shape.CutCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomEnd = 4.dp, bottomStart = 14.dp)
@@ -893,7 +899,11 @@ fun ThemeModePreviewCard(
             .clip(cardShape)
             .clickable(onClick = onClick),
         shape = cardShape,
-        color = if (isGlassCard) Color(0xFF0E2036).copy(alpha = 0.85f) else mode.previewBg,
+        color = when {
+            isLightGlassCard -> mode.previewSurface.copy(alpha = 0.88f)
+            isGlassCard -> mode.previewBg.copy(alpha = 0.85f)
+            else -> mode.previewBg
+        },
         contentColor = mode.previewText,
         border = BorderStroke(
             width = if (selected) 2.2.dp else if (isGlassCard) 1.2.dp else 1.dp,
@@ -965,19 +975,23 @@ fun ThemeModePreviewCard(
 
                 if (mode.vibeTag.isNotBlank() && mode.isConceptTheme) {
                     Surface(
-                        color = if (isGlassCard) Color.White.copy(alpha = 0.18f) else mode.previewBg.copy(alpha = 0.74f),
+                        color = when {
+                            isLightGlassCard -> Color.White.copy(alpha = 0.78f)
+                            isGlassCard -> Color.White.copy(alpha = 0.18f)
+                            else -> mode.previewBg.copy(alpha = 0.74f)
+                        },
                         contentColor = cardAccent.primary,
                         shape = RoundedCornerShape(6.dp),
                         border = BorderStroke(
                             0.7.dp,
-                            if (isGlassCard) Color.White.copy(alpha = 0.65f) else cardAccent.primary.copy(alpha = 0.75f)
+                            if (isGlassCard) Color.White.copy(alpha = if (isLightGlassCard) 0.9f else 0.65f) else cardAccent.primary.copy(alpha = 0.75f)
                         ),
                         modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                     ) {
                         Text(
                             text = mode.vibeTag,
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (isGlassCard) Color.White else cardAccent.primary,
+                            color = if (isGlassCard && !isLightGlassCard) Color.White else cardAccent.primary,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
@@ -1143,7 +1157,7 @@ fun ThemeGalleryPicker(
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            text = "Living Concept Themes (Animated)",
+            text = "Living Glass, iOS & Concept Themes",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.primary
         )
@@ -1170,18 +1184,20 @@ fun ThemeGalleryPicker(
             }
         }
         if (onSelectEffectsLevel != null) {
-            Row(
+            LazyRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Live FX",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(end = 4.dp)
-                )
-                listOf("CINEMATIC" to "Full Aura", "SUBTLE" to "Subtle", "OFF" to "Off").forEach { (key, label) ->
+                item {
+                    Text(
+                        text = "Live FX",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
+                items(listOf("CINEMATIC" to "Full Aura", "SUBTLE" to "Subtle", "OFF" to "Off")) { (key, label) ->
                     FilterChip(
                         selected = selectedEffectsLevel == key,
                         onClick = { onSelectEffectsLevel(key) },

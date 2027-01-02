@@ -643,7 +643,7 @@ class TinyAsrEngine @Inject constructor(
         mediaTitle: String,
         requestedLanguage: String,
         beamWidth: Int,
-        onComplete: (Result<File>) -> Unit
+        onComplete: (Result<SavedSidecarFile>) -> Unit
     ) {
         generateOfflineFile(
             mediaUri = mediaUri,
@@ -663,7 +663,7 @@ class TinyAsrEngine @Inject constructor(
         mediaTitle: String,
         requestedLanguage: String,
         beamWidth: Int,
-        onComplete: (Result<File>) -> Unit
+        onComplete: (Result<SavedSidecarFile>) -> Unit
     ) {
         generateOfflineFile(
             mediaUri = mediaUri,
@@ -689,7 +689,7 @@ class TinyAsrEngine @Inject constructor(
         subDir: String,
         segmenter: (List<AsrWord>) -> List<AsrSubtitleSegment>,
         formatter: (List<AsrSubtitleSegment>, String) -> String,
-        onComplete: (Result<File>) -> Unit
+        onComplete: (Result<SavedSidecarFile>) -> Unit
     ) {
         if (!TinyAsrNative.isAvailable) {
             val err = IllegalStateException("TinyASR requires an arm64-v8a device build.")
@@ -830,19 +830,28 @@ class TinyAsrEngine @Inject constructor(
                     val safeWords = TinyAsrFormatters.sanitizeWords(words, durationMs / 1000.0)
                     val segments = segmenter(safeWords)
                     val formatted = formatter(segments, mediaTitle)
-                    val outDir = File(context.filesDir, subDir).apply { mkdirs() }
-                    val hash = mediaUri.hashCode().toUInt().toString(16)
                     val safeLang = resolvedLang.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                    val outFile = File(outDir, "${hash}_${safeLang}.$extension")
-                    outFile.writeText(formatted, Charsets.UTF_8)
-
+                    val saved = AsrSidecarWriter.writeSidecar(
+                        context = context,
+                        mediaUriString = mediaUri,
+                        mediaTitle = mediaTitle,
+                        safeLang = safeLang,
+                        extension = extension,
+                        fallbackSubDir = subDir,
+                        content = formatted
+                    )
+                    val placeNote = if (saved.savedBesideSource) {
+                        "Saved beside source: ${saved.displayName}"
+                    } else {
+                        "Saved in app storage: ${saved.displayName}"
+                    }
                     _generationState.value = AsrGenerationUiState(
                         generating = false,
                         progress = 1f,
-                        statusMessage = "Generated ${segments.size} lines (${TinyAsrFormatters.friendlyLanguageName(resolvedLang)})",
-                        savedFilePath = outFile.absolutePath
+                        statusMessage = "${segments.size} lines • $placeNote",
+                        savedFilePath = "${saved.locationLabel}/${saved.displayName}"
                     )
-                    onComplete(Result.success(outFile))
+                    onComplete(Result.success(saved))
                 } catch (e: Exception) {
                     _generationState.value = AsrGenerationUiState(
                         generating = false,

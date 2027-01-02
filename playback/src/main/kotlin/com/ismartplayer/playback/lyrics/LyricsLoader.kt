@@ -169,31 +169,53 @@ object LyricsLoader {
         val baseFile = displayName?.let { Formatters.stripExtension(it).lowercase(Locale.ROOT) }.orEmpty()
         val filesUri = MediaStore.Files.getContentUri("external")
 
-        // Prefer .lrc over .txt
         for (ext in lyricExtensions) {
-            val candidates = listOfNotNull(
+            val exactCandidates = listOfNotNull(
                 baseFile.takeIf { it.isNotBlank() }?.let { "$it.$ext" },
                 baseTitle.takeIf { it.isNotBlank() && it != baseFile }?.let { "$it.$ext" }
             )
-            for (candidate in candidates) {
+            // First try exact match (<base>.lrc), then language-tagged (<base>.<lang>.lrc)
+            val prefixTargets = listOfNotNull(
+                baseFile.takeIf { it.isNotBlank() },
+                baseTitle.takeIf { it.isNotBlank() && it != baseFile }
+            )
+            val selection = "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?"
+            for (prefix in prefixTargets) {
                 context.contentResolver.query(
                     filesUri,
                     arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME),
-                    "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) = ?",
-                    arrayOf(folder, candidate.lowercase(Locale.ROOT)),
+                    selection,
+                    arrayOf(folder, "${prefix}.%"),
                     null
                 )?.use { cursor ->
-                    if (cursor.moveToFirst()) {
+                    var fallbackId: Long? = null
+                    var fallbackName: String? = null
+                    while (cursor.moveToNext()) {
                         val id = cursor.getLong(0)
-                        val name = cursor.getString(1) ?: candidate
-                        val fileUri = ContentUris.withAppendedId(filesUri, id)
+                        val name = cursor.getString(1) ?: continue
+                        if (!isMatchingSidecar(name, baseFile, baseTitle)) continue
+                        if (Formatters.extensionOf(name).lowercase(Locale.ROOT) != ext) continue
+                        if (name.lowercase(Locale.ROOT) in exactCandidates) {
+                            val fileUri = ContentUris.withAppendedId(filesUri, id)
+                            val track = context.contentResolver.openInputStream(fileUri)?.use { s ->
+                                val raw = s.readBytes()
+                                if (raw.size <= 2 * 1024 * 1024) {
+                                    LyricsParser.parse(LyricsParser.decodeTextBytes(raw), LyricsSource.SIDECAR_FILE, name)
+                                } else null
+                            }
+                            if (track != null) return track
+                        } else if (fallbackId == null) {
+                            fallbackId = id
+                            fallbackName = name
+                        }
+                    }
+                    if (fallbackId != null && fallbackName != null) {
+                        val fileUri = ContentUris.withAppendedId(filesUri, fallbackId)
                         val track = context.contentResolver.openInputStream(fileUri)?.use { s ->
                             val raw = s.readBytes()
                             if (raw.size <= 2 * 1024 * 1024) {
-                                LyricsParser.parse(LyricsParser.decodeTextBytes(raw), LyricsSource.SIDECAR_FILE, name)
-                            } else {
-                                null
-                            }
+                                LyricsParser.parse(LyricsParser.decodeTextBytes(raw), LyricsSource.SIDECAR_FILE, fallbackName)
+                            } else null
                         }
                         if (track != null) return track
                     }
@@ -207,8 +229,8 @@ object LyricsLoader {
         val ext = Formatters.extensionOf(fileName).lowercase(Locale.ROOT)
         if (ext !in lyricExtensions) return false
         val candidateBase = Formatters.stripExtension(fileName).lowercase(Locale.ROOT)
-        return (baseFile.isNotBlank() && candidateBase == baseFile) ||
-            (baseTitle.isNotBlank() && candidateBase == baseTitle)
+        return (baseFile.isNotBlank() && (candidateBase == baseFile || candidateBase.startsWith("$baseFile."))) ||
+            (baseTitle.isNotBlank() && (candidateBase == baseTitle || candidateBase.startsWith("$baseTitle.")))
     }
 
     private fun cacheFileFor(context: Context, mediaUri: String): File {

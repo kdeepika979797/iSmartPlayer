@@ -238,6 +238,11 @@ internal fun DrawScope.drawLivingBackdropScene(
     )
 
     when (mode) {
+        AppThemeMode.IOS_LIGHT_GLASS -> drawIosFrostBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini, isLight = true)
+        AppThemeMode.IOS_DARK_GLASS -> drawIosFrostBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini, isLight = false)
+        AppThemeMode.CLEAR_GLASS -> drawClearCrystalBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
+        AppThemeMode.VISION_SPATIAL -> drawVisionSpatialBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
+        AppThemeMode.SAKURA_GLASS -> drawSakuraGlassBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.LIQUID_GLASS -> drawLiquidGlassBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.SPIDER_VERSE -> drawSpiderVerseBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.LATVERIA_DOOM -> drawDoomBackdrop(primary, secondary, tertiary, loop, pulse, intensity, isMini)
@@ -262,6 +267,11 @@ private fun DrawScope.drawLivingForegroundMotif(
     isMini: Boolean
 ) {
     when (mode) {
+        AppThemeMode.IOS_LIGHT_GLASS -> drawIosFrostHighlights(primary, secondary, loop, pulse, intensity, isMini, isLight = true)
+        AppThemeMode.IOS_DARK_GLASS -> drawIosFrostHighlights(primary, secondary, loop, pulse, intensity, isMini, isLight = false)
+        AppThemeMode.CLEAR_GLASS -> drawClearCrystalCaustics(primary, secondary, tertiary, loop, pulse, intensity, isMini)
+        AppThemeMode.VISION_SPATIAL -> drawVisionSpatialRings(primary, secondary, loop, pulse, intensity, isMini)
+        AppThemeMode.SAKURA_GLASS -> drawSakuraPetals(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.LIQUID_GLASS -> drawLiquidGlassBubbles(primary, secondary, tertiary, loop, pulse, intensity, isMini)
         AppThemeMode.SPIDER_VERSE -> drawSwingingSpiderAndWeb(primary, secondary, loop, pulse, intensity, isMini)
         AppThemeMode.LATVERIA_DOOM -> drawDoomArcaneSigilAndSparks(primary, secondary, loop, pulse, intensity, isMini)
@@ -1271,3 +1281,364 @@ private fun DrawScope.drawLiquidGlassBubbles(
         )
     }
 }
+
+// ========================= iOS FROST & iOS OBSIDIAN: CUPERTINO MESH GLASS =========================
+
+private fun DrawScope.drawIosFrostBackdrop(
+    primary: Color,
+    secondary: Color,
+    tertiary: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean,
+    isLight: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    // Soft Cupertino mesh base wash
+    drawRect(
+        brush = Brush.linearGradient(
+            colors = if (isLight) {
+                listOf(
+                    Color(0xFFEEF4FF),
+                    Color(0xFFF6EEFA),
+                    Color(0xFFE7F5FF)
+                )
+            } else {
+                listOf(
+                    Color(0xFF0A0F1B),
+                    Color(0xFF10131F),
+                    Color(0xFF090D16)
+                )
+            },
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+    )
+
+    val orbAlpha = (if (isLight) 0.28f else 0.32f) * pulse * intensity
+    val blobs = listOf(
+        Triple(Offset(w * (0.18f + 0.12f * cos(phase)), h * (0.20f + 0.10f * sin(phase))), primary, 0.72f),
+        Triple(Offset(w * (0.82f - 0.10f * sin(phase)), h * (0.30f + 0.12f * cos(phase))), secondary, 0.65f),
+        Triple(Offset(w * (0.48f + 0.16f * sin(phase + 1.4f)), h * (0.82f - 0.08f * cos(phase))), tertiary, 0.68f)
+    )
+    for ((center, tint, frac) in blobs) {
+        val r = maxOf(w, h) * frac
+        drawCircle(
+            brush = Brush.radialGradient(
+                listOf(tint.copy(alpha = orbAlpha), Color.Transparent),
+                center = center,
+                radius = r
+            ),
+            radius = r,
+            center = center
+        )
+    }
+
+    // Subtle frosted specular edge sheen drifting diagonally
+    val sx = -w * 0.25f + w * 1.5f * loop
+    drawLine(
+        brush = Brush.horizontalGradient(
+            listOf(Color.Transparent, Color.White.copy(alpha = if (isLight) 0.30f * intensity else 0.08f * intensity), Color.Transparent),
+            startX = sx - (if (isMini) 16f else 80f),
+            endX = sx + (if (isMini) 16f else 80f)
+        ),
+        start = Offset(sx, 0f),
+        end = Offset(sx - h * 0.22f, h),
+        strokeWidth = if (isMini) 18f else 110f
+    )
+}
+
+private fun DrawScope.drawIosFrostHighlights(
+    primary: Color,
+    secondary: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean,
+    isLight: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    // Soft floating translucent pill capsules evoking iOS control-center glass cards
+    val pillCount = if (isMini) 2 else 4
+    for (i in 0 until pillCount) {
+        val px = w * (0.12f + i * 0.24f + 0.03f * sin(phase + i))
+        val py = h * (0.18f + (i % 2) * 0.56f + 0.035f * cos(phase + i * 1.2f))
+        val pw = if (isMini) 22f else 72f + (i % 2) * 26f
+        val ph = if (isMini) 10f else 28f
+        val tint = if (i % 2 == 0) primary else secondary
+        drawRoundRect(
+            color = (if (isLight) Color.White else tint).copy(alpha = (if (isLight) 0.22f else 0.08f) * intensity),
+            topLeft = Offset(px - pw / 2f, py - ph / 2f),
+            size = Size(pw, ph),
+            cornerRadius = CornerRadius(ph / 2f, ph / 2f)
+        )
+        drawRoundRect(
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = (if (isLight) 0.72f else 0.28f) * pulse * intensity),
+                    tint.copy(alpha = 0.20f * intensity)
+                ),
+                start = Offset(px - pw / 2f, py - ph / 2f),
+                end = Offset(px + pw / 2f, py + ph / 2f)
+            ),
+            topLeft = Offset(px - pw / 2f, py - ph / 2f),
+            size = Size(pw, ph),
+            cornerRadius = CornerRadius(ph / 2f, ph / 2f),
+            style = Stroke(width = if (isMini) 0.8f else 1.2f)
+        )
+    }
+}
+
+// ========================= PURE CRYSTAL: ULTRA-TRANSPARENT CAUSTIC GLASS =========================
+
+private fun DrawScope.drawClearCrystalBackdrop(
+    ice: Color,
+    sky: Color,
+    prism: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    drawRect(
+        brush = Brush.linearGradient(
+            listOf(Color(0xFF030A14), Color(0xFF091B2E), Color(0xFF04101F)),
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+    )
+
+    // Sweeping diamond light shafts for high clarity refraction behind see-through cards
+    val shafts = if (isMini) 2 else 3
+    for (i in 0 until shafts) {
+        val xBase = w * (((i * 0.37f) + loop * 0.45f) % 1.3f - 0.15f)
+        drawLine(
+            brush = Brush.linearGradient(
+                listOf(Color.Transparent, ice.copy(alpha = 0.14f * pulse * intensity), sky.copy(alpha = 0.11f * intensity), Color.Transparent),
+                start = Offset(xBase - 60f, 0f),
+                end = Offset(xBase + 60f, 0f)
+            ),
+            start = Offset(xBase, -20f),
+            end = Offset(xBase - h * 0.42f, h + 20f),
+            strokeWidth = if (isMini) 20f else 120f
+        )
+    }
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(prism.copy(alpha = 0.16f * pulse * intensity), Color.Transparent),
+            center = Offset(w * (0.78f + 0.08f * sin(phase)), h * (0.24f + 0.08f * cos(phase))),
+            radius = maxOf(w, h) * 0.65f
+        ),
+        radius = maxOf(w, h) * 0.65f,
+        center = Offset(w * (0.78f + 0.08f * sin(phase)), h * (0.24f + 0.08f * cos(phase)))
+    )
+}
+
+private fun DrawScope.drawClearCrystalCaustics(
+    ice: Color,
+    sky: Color,
+    prism: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val rings = if (isMini) 2 else 4
+    for (i in 0 until rings) {
+        val t = (loop + i * (1f / rings)) % 1f
+        val r = maxOf(w, h) * (0.08f + t * 0.42f)
+        val alpha = (1f - t) * 0.24f * intensity
+        val center = Offset(w * (0.28f + 0.44f * ((i * 0.37f) % 1f)), h * (0.26f + 0.48f * ((i * 0.53f) % 1f)))
+        drawCircle(
+            color = (if (i % 2 == 0) ice else sky).copy(alpha = alpha),
+            radius = r,
+            center = center,
+            style = Stroke(width = if (isMini) 0.9f else 1.5f)
+        )
+    }
+    val glints = if (isMini) 3 else 6
+    for (i in 0 until glints) {
+        val gx = w * ((i * 0.29f + 0.14f) % 0.88f)
+        val gy = h * ((i * 0.33f + 0.10f) % 0.84f)
+        val tw = (0.35f + 0.65f * abs(sin(loop * 2f * PI.toFloat() * 2f + i))) * intensity
+        draw4PointStar(
+            center = Offset(gx, gy),
+            radius = (if (isMini) 4f else 10f) * pulse,
+            color = (if (i % 3 == 0) prism else Color.White).copy(alpha = 0.52f * tw)
+        )
+    }
+}
+
+// ========================= SPATIAL GLASS: VISION HORIZON WINDOWS =========================
+
+private fun DrawScope.drawVisionSpatialBackdrop(
+    platinum: Color,
+    violet: Color,
+    mint: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    drawRect(
+        brush = Brush.verticalGradient(
+            listOf(Color(0xFF0A1220), Color(0xFF141D2E), Color(0xFF0B111A))
+        )
+    )
+    // Soft ambient horizon glow behind spatial windows
+    val hy = h * (0.50f + 0.05f * sin(phase))
+    drawOval(
+        brush = Brush.radialGradient(
+            listOf(platinum.copy(alpha = 0.20f * pulse * intensity), violet.copy(alpha = 0.14f * intensity), Color.Transparent),
+            center = Offset(w * 0.5f, hy),
+            radius = maxOf(w, h) * 0.65f
+        ),
+        topLeft = Offset(-w * 0.2f, hy - h * 0.28f),
+        size = Size(w * 1.4f, h * 0.56f)
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(mint.copy(alpha = 0.14f * intensity), Color.Transparent),
+            center = Offset(w * (0.16f + 0.1f * cos(phase)), h * 0.78f),
+            radius = maxOf(w, h) * 0.5f
+        ),
+        radius = maxOf(w, h) * 0.5f,
+        center = Offset(w * (0.16f + 0.1f * cos(phase)), h * 0.78f)
+    )
+}
+
+private fun DrawScope.drawVisionSpatialRings(
+    platinum: Color,
+    violet: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val center = Offset(w * 0.5f, h * 0.44f)
+    val baseR = minOf(w, h) * (if (isMini) 0.34f else 0.36f)
+    rotate(degrees = loop * 360f * 0.35f, pivot = center) {
+        drawArc(
+            brush = Brush.sweepGradient(
+                listOf(Color.Transparent, platinum.copy(alpha = 0.55f * pulse * intensity), violet.copy(alpha = 0.45f * intensity), Color.Transparent),
+                center = center
+            ),
+            startAngle = 0f,
+            sweepAngle = 290f,
+            useCenter = false,
+            topLeft = Offset(center.x - baseR, center.y - baseR),
+            size = Size(baseR * 2f, baseR * 2f),
+            style = Stroke(width = if (isMini) 1.2f else 2.0f, cap = StrokeCap.Round)
+        )
+    }
+    val innerR = baseR * 0.78f
+    drawCircle(
+        color = Color.White.copy(alpha = 0.18f * pulse * intensity),
+        radius = innerR,
+        center = center,
+        style = Stroke(width = if (isMini) 0.7f else 1.0f)
+    )
+}
+
+// ========================= SAKURA FROST: DRIFTING BLOSSOM PETALS =========================
+
+private fun DrawScope.drawSakuraGlassBackdrop(
+    pink: Color,
+    coral: Color,
+    warm: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val phase = loop * 2f * PI.toFloat()
+
+    drawRect(
+        brush = Brush.linearGradient(
+            listOf(Color(0xFF1A0D19), Color(0xFF281427), Color(0xFF120814)),
+            start = Offset.Zero,
+            end = Offset(w, h)
+        )
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(pink.copy(alpha = 0.24f * pulse * intensity), Color.Transparent),
+            center = Offset(w * (0.22f + 0.12f * sin(phase)), h * 0.18f),
+            radius = maxOf(w, h) * 0.75f
+        ),
+        radius = maxOf(w, h) * 0.75f,
+        center = Offset(w * (0.22f + 0.12f * sin(phase)), h * 0.18f)
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            listOf(coral.copy(alpha = 0.20f * pulse * intensity), warm.copy(alpha = 0.08f * intensity), Color.Transparent),
+            center = Offset(w * (0.84f - 0.1f * cos(phase)), h * 0.80f),
+            radius = maxOf(w, h) * 0.70f
+        ),
+        radius = maxOf(w, h) * 0.70f,
+        center = Offset(w * (0.84f - 0.1f * cos(phase)), h * 0.80f)
+    )
+}
+
+private fun DrawScope.drawSakuraPetals(
+    pink: Color,
+    coral: Color,
+    warm: Color,
+    loop: Float,
+    pulse: Float,
+    intensity: Float,
+    isMini: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val count = if (isMini) 6 else 16
+    for (i in 0 until count) {
+        val speed = 0.65f + (i % 4) * 0.18f
+        val yProg = (loop * speed + i * 0.19f) % 1f
+        val xProg = ((i * 0.27f + 0.08f) + yProg * 0.22f + 0.04f * sin(yProg * 2f * PI.toFloat() * 2f + i)) % 1.08f - 0.04f
+        val px = w * xProg
+        val py = h * (yProg * 1.14f - 0.07f)
+        val pSize = if (isMini) 4f + (i % 3) * 1.8f else 9f + (i % 4) * 4.5f
+        val tint = when (i % 3) {
+            0 -> pink
+            1 -> coral
+            else -> warm
+        }
+        val alpha = (sin(yProg * PI).toFloat().coerceIn(0f, 1f) * 0.75f + 0.15f) * intensity
+        rotate(degrees = (loop * 360f * (if (i % 2 == 0) 1f else -1f)) + i * 43f, pivot = Offset(px, py)) {
+            drawOval(
+                color = tint.copy(alpha = alpha * pulse),
+                topLeft = Offset(px - pSize * 0.75f, py - pSize * 0.36f),
+                size = Size(pSize * 1.5f, pSize * 0.72f)
+            )
+            drawOval(
+                color = Color.White.copy(alpha = 0.36f * alpha),
+                topLeft = Offset(px - pSize * 0.75f, py - pSize * 0.36f),
+                size = Size(pSize * 1.5f, pSize * 0.72f),
+                style = Stroke(width = 0.7f)
+            )
+        }
+    }
+}
+

@@ -13,14 +13,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,8 +31,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -501,248 +507,295 @@ fun MusicPlayerScreen(
             )
         }
     ) { padding ->
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 24.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HorizontalPager(
-                state = pagerState,
-                pageSpacing = 16.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) { page ->
-                if (page == 1) {
-                    val artistHint = remember(current?.subtitle) {
-                        com.ismartplayer.playback.lyrics.LyricsLoader.parseArtistAndAlbum(current?.subtitle).first
-                    }
-                    LyricsPanel(
-                        currentTitle = current?.title.orEmpty(),
-                        currentArtistHint = artistHint,
-                        lyrics = state.lyrics,
-                        activeLineIndex = state.activeLyricIndex,
-                        offsetMs = state.lyricsOffsetMs,
-                        isLoading = state.lyricsLoading,
-                        errorMessage = state.lyricsError,
-                        isSearching = state.lyricsSearching,
-                        searchResults = state.lyricsSearchResults,
-                        searchError = state.lyricsSearchError,
-                        onSeekToMs = { viewModel.engineHolder.seekTo(it) },
-                        onPickFile = {
-                            lyricsPickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
-                        },
-                        onFetchOnline = viewModel.engineHolder::fetchLyricsOnline,
-                        onSearchOnline = viewModel.engineHolder::searchLyricsOnline,
-                        onSelectCandidate = viewModel.engineHolder::selectLyricsCandidate,
-                        onClearSearch = viewModel.engineHolder::clearLyricsSearch,
-                        onReloadOffline = { viewModel.engineHolder.loadLyricsForCurrent(force = true) },
-                        onRemoveLyrics = viewModel.engineHolder::removeLyrics,
-                        onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
-                        onResetOffset = viewModel.engineHolder::resetLyricsOffset,
-                        onGenerateAiLyrics = { viewModel.engineHolder.generateAiLyricsForCurrent() },
-                        aiGenerating = state.asrGeneration.generating,
-                        aiProgress = state.asrGeneration.progress,
-                        aiStatus = state.asrGeneration.statusMessage,
-                        onCancelAi = viewModel.engineHolder::cancelAsrGeneration,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(0.88f)
-                                .aspectRatio(1f)
-                                .clip(MaterialTheme.shapes.extraLarge)
-                                .clickable {
-                                    coroutineScope.launch { pagerState.animateScrollToPage(1) }
+            val isLandscape = maxWidth > maxHeight || maxHeight < 520.dp
+
+            val pagerContent: @Composable (Modifier) -> Unit = { pagerMod ->
+                Column(
+                    modifier = pagerMod,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        pageSpacing = 16.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) { page ->
+                        if (page == 1) {
+                            val artistHint = remember(current?.subtitle) {
+                                com.ismartplayer.playback.lyrics.LyricsLoader.parseArtistAndAlbum(current?.subtitle).first
+                            }
+                            LyricsPanel(
+                                currentTitle = current?.title.orEmpty(),
+                                currentArtistHint = artistHint,
+                                lyrics = state.lyrics,
+                                activeLineIndex = state.activeLyricIndex,
+                                offsetMs = state.lyricsOffsetMs,
+                                isLoading = state.lyricsLoading,
+                                errorMessage = state.lyricsError,
+                                isSearching = state.lyricsSearching,
+                                searchResults = state.lyricsSearchResults,
+                                searchError = state.lyricsSearchError,
+                                onSeekToMs = { viewModel.engineHolder.seekTo(it) },
+                                onPickFile = {
+                                    lyricsPickerLauncher.launch(arrayOf("text/*", "application/octet-stream"))
                                 },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            DefaultMusicArtwork(
-                                isPlaying = state.isPlaying,
+                                onFetchOnline = viewModel.engineHolder::fetchLyricsOnline,
+                                onSearchOnline = viewModel.engineHolder::searchLyricsOnline,
+                                onSelectCandidate = viewModel.engineHolder::selectLyricsCandidate,
+                                onClearSearch = viewModel.engineHolder::clearLyricsSearch,
+                                onReloadOffline = { viewModel.engineHolder.loadLyricsForCurrent(force = true) },
+                                onRemoveLyrics = viewModel.engineHolder::removeLyrics,
+                                onAdjustOffset = viewModel.engineHolder::adjustLyricsOffset,
+                                onResetOffset = viewModel.engineHolder::resetLyricsOffset,
+                                onGenerateAiLyrics = { viewModel.engineHolder.generateAiLyricsForCurrent() },
+                                aiGenerating = state.asrGeneration.generating,
+                                aiProgress = state.asrGeneration.progress,
+                                aiStatus = state.asrGeneration.statusMessage,
+                                onCancelAi = viewModel.engineHolder::cancelAsrGeneration,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            if (!current?.artworkUri.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = current?.artworkUri,
-                                    contentDescription = current?.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
-                                )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(if (isLandscape) 0.92f else 0.88f)
+                                        .aspectRatio(1f)
+                                        .clip(MaterialTheme.shapes.extraLarge)
+                                        .clickable {
+                                            coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    DefaultMusicArtwork(
+                                        isPlaying = state.isPlaying,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    if (!current?.artworkUri.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = current?.artworkUri,
+                                            contentDescription = current?.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                }
                             }
+                        }
+                    }
+
+                    // Swipe indicator pill (Artwork ↔ Lyrics)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(2) { index ->
+                            val active = pagerState.currentPage == index
+                            val dotWidth by animateDpAsState(if (active) 20.dp else 6.dp, label = "pagerDotW")
+                            Box(
+                                modifier = Modifier
+                                    .height(6.dp)
+                                    .width(dotWidth)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                                    )
+                                    .clickable {
+                                        coroutineScope.launch { pagerState.animateScrollToPage(index) }
+                                    }
+                            )
                         }
                     }
                 }
             }
 
-            // Swipe indicator pill (Artwork ↔ Lyrics)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                repeat(2) { index ->
-                    val active = pagerState.currentPage == index
-                    val dotWidth by animateDpAsState(if (active) 20.dp else 6.dp, label = "pagerDotW")
-                    Box(
-                        modifier = Modifier
-                            .height(6.dp)
-                            .width(dotWidth)
-                            .clip(CircleShape)
-                            .background(
-                                if (active) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                            )
-                            .clickable {
-                                coroutineScope.launch { pagerState.animateScrollToPage(index) }
+            val controlsContent: @Composable (Modifier) -> Unit = { ctrlMod ->
+                Column(
+                    modifier = ctrlMod,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 10.dp, Alignment.CenterVertically)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            current?.title ?: "Nothing playing",
+                            style = if (isLandscape) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = if (isLandscape) 2 else 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(if (isLandscape) 2.dp else 4.dp))
+                        Text(
+                            current?.subtitle.orEmpty().ifBlank { "iSmartPlayer Audio Engine" },
+                            style = if (isLandscape) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (!showLyrics && state.lyrics != null) {
+                            val previewLine = when {
+                                state.lyrics!!.isSynced && state.activeLyricIndex in state.lyrics!!.lines.indices ->
+                                    state.lyrics!!.lines[state.activeLyricIndex].text.ifBlank { "♪  ♪  ♪" }
+                                state.lyrics!!.lines.isNotEmpty() ->
+                                    state.lyrics!!.lines.firstOrNull { it.text.isNotBlank() }?.text ?: "Swipe for lyrics"
+                                else -> "Swipe for lyrics"
                             }
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    current?.title ?: "Nothing playing",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    current?.subtitle.orEmpty().ifBlank { "iSmartPlayer Audio Engine" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (!showLyrics && state.lyrics != null) {
-                    val previewLine = when {
-                        state.lyrics!!.isSynced && state.activeLyricIndex in state.lyrics!!.lines.indices ->
-                            state.lyrics!!.lines[state.activeLyricIndex].text.ifBlank { "♪  ♪  ♪" }
-                        state.lyrics!!.lines.isNotEmpty() ->
-                            state.lyrics!!.lines.firstOrNull { it.text.isNotBlank() }?.text ?: "Swipe for lyrics"
-                        else -> "Swipe for lyrics"
+                            Spacer(Modifier.height(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = themeGlassSurface(selected = false),
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                                border = themeCardBorder(selected = false),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable {
+                                        coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Lyrics,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = previewLine,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = themeGlassSurface(selected = false),
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        border = themeCardBorder(selected = false),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable {
-                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
-                            }
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val maxDur = state.durationMs.coerceAtLeast(1L).toFloat()
+                        Slider(
+                            value = state.positionMs.coerceIn(0L, state.durationMs.coerceAtLeast(1L)).toFloat(),
+                            onValueChange = { viewModel.engineHolder.seekTo(it.toLong()) },
+                            valueRange = 0f..maxDur
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(Formatters.formatDuration(state.positionMs), style = MaterialTheme.typography.labelMedium)
+                            Text(Formatters.formatDuration(state.durationMs), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        IconButton(onClick = viewModel.engineHolder::toggleShuffle) {
+                            Icon(
+                                Icons.Rounded.Shuffle,
+                                "Shuffle",
+                                tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = viewModel.engineHolder::previous, modifier = Modifier.size(if (isLandscape) 44.dp else 52.dp)) {
+                            Icon(Icons.Rounded.SkipPrevious, "Previous", modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp))
+                        }
+                        FilledIconButton(
+                            onClick = viewModel.engineHolder::togglePlayPause,
+                            shape = CircleShape,
+                            modifier = Modifier.size(if (isLandscape) 58.dp else 72.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.Lyrics,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
+                                if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                "Play or pause",
+                                modifier = Modifier.size(if (isLandscape) 30.dp else 38.dp)
                             )
+                        }
+                        IconButton(onClick = viewModel.engineHolder::next, modifier = Modifier.size(if (isLandscape) 44.dp else 52.dp)) {
+                            Icon(Icons.Rounded.SkipNext, "Next", modifier = Modifier.size(if (isLandscape) 28.dp else 34.dp))
+                        }
+                        IconButton(onClick = viewModel.engineHolder::cycleRepeatMode) {
+                            Icon(
+                                if (state.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                                "Repeat",
+                                tint = if (state.repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        IconButton(onClick = viewModel::toggleCurrentFavorite) {
+                            Icon(Icons.Rounded.FavoriteBorder, "Favorite")
+                        }
+                        if (state.sleepTimerRemainingMs > 0L) {
                             Text(
-                                text = previewLine,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                "Sleep: ${Formatters.formatDuration(state.sleepTimerRemainingMs)}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.align(Alignment.CenterVertically)
                             )
+                        }
+                        IconButton(onClick = { viewModel.saveQueueAsPlaylist("Saved Queue") }) {
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Save queue")
                         }
                     }
                 }
             }
 
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val maxDur = state.durationMs.coerceAtLeast(1L).toFloat()
-                Slider(
-                    value = state.positionMs.coerceIn(0L, state.durationMs.coerceAtLeast(1L)).toFloat(),
-                    onValueChange = { viewModel.engineHolder.seekTo(it.toLong()) },
-                    valueRange = 0f..maxDur
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(Formatters.formatDuration(state.positionMs), style = MaterialTheme.typography.labelMedium)
-                    Text(Formatters.formatDuration(state.durationMs), style = MaterialTheme.typography.labelMedium)
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = viewModel.engineHolder::toggleShuffle) {
-                    Icon(
-                        Icons.Rounded.Shuffle,
-                        "Shuffle",
-                        tint = if (state.shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = viewModel.engineHolder::previous, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Rounded.SkipPrevious, "Previous", modifier = Modifier.size(34.dp))
-                }
-                FilledIconButton(
-                    onClick = viewModel.engineHolder::togglePlayPause,
-                    shape = CircleShape,
-                    modifier = Modifier.size(72.dp)
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        "Play or pause",
-                        modifier = Modifier.size(38.dp)
+                    pagerContent(Modifier.weight(0.46f).fillMaxHeight())
+                    controlsContent(
+                        Modifier
+                            .weight(0.54f)
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp)
                     )
                 }
-                IconButton(onClick = viewModel.engineHolder::next, modifier = Modifier.size(52.dp)) {
-                    Icon(Icons.Rounded.SkipNext, "Next", modifier = Modifier.size(34.dp))
-                }
-                IconButton(onClick = viewModel.engineHolder::cycleRepeatMode) {
-                    Icon(
-                        if (state.repeatMode == RepeatModeOption.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                        "Repeat",
-                        tint = if (state.repeatMode != RepeatModeOption.OFF) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                IconButton(onClick = viewModel::toggleCurrentFavorite) {
-                    Icon(Icons.Rounded.FavoriteBorder, "Favorite")
-                }
-                if (state.sleepTimerRemainingMs > 0L) {
-                    Text(
-                        "Sleep: ${Formatters.formatDuration(state.sleepTimerRemainingMs)}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
-                }
-                IconButton(onClick = { viewModel.saveQueueAsPlaylist("Saved Queue") }) {
-                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, "Save queue")
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 24.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    pagerContent(Modifier.fillMaxWidth().weight(1f))
+                    controlsContent(Modifier.fillMaxWidth())
                 }
             }
         }
     }
 
     if (showQueue) {
-        ModalBottomSheet(onDismissRequest = { showQueue = false }) {
+        val queueSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val maxQueueHeight = (LocalConfiguration.current.screenHeightDp * 0.54f).coerceIn(160f, 340f).dp
+        ModalBottomSheet(onDismissRequest = { showQueue = false }, sheetState = queueSheetState) {
             Column(Modifier.padding(bottom = 24.dp)) {
                 Text("Up Next (${state.queue.size})", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(16.dp))
-                LazyColumn(modifier = Modifier.height(340.dp)) {
+                LazyColumn(modifier = Modifier.heightIn(max = maxQueueHeight)) {
                     items(state.queue.size) { index ->
                         val item = state.queue[index]
                         Row(

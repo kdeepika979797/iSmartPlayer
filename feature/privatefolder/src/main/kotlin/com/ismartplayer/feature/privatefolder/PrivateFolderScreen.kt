@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -250,7 +253,12 @@ fun PrivateFolderScreen(
     ) { padding ->
         when {
             !keyHealthy -> Column(
-                Modifier.fillMaxSize().padding(padding).padding(28.dp),
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp)
+                    .widthIn(max = 460.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -268,10 +276,18 @@ fun PrivateFolderScreen(
             }
 
             !unlocked -> Column(
-                Modifier.fillMaxSize().padding(padding).padding(28.dp),
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
                 Icon(Icons.Rounded.Lock, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(64.dp))
                 Spacer(Modifier.height(12.dp))
                 Text(if (pinConfigured) "Unlock Private Folder" else "Create Private Vault PIN", style = MaterialTheme.typography.headlineSmall)
@@ -334,6 +350,7 @@ fun PrivateFolderScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Use Biometrics")
                     }
+                }
                 }
             }
 

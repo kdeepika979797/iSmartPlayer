@@ -1524,14 +1524,19 @@ class PlaybackEngineHolder @Inject constructor(
                 beamWidth = prefs.asrBeamWidth
             ) { result ->
                 scope.launch {
-                    result.onSuccess { srtFile ->
+                    result.onSuccess { saved ->
                         attachExternalSubtitle(
-                            uriString = Uri.fromFile(srtFile).toString(),
-                            label = "TinyASR (${srtFile.nameWithoutExtension.substringAfterLast('_')})",
+                            uriString = saved.uriString,
+                            label = "TinyASR (${saved.displayName})",
                             debounceMs = 0L
                         )
+                        val locHint = if (saved.savedBesideSource) {
+                            "Saved beside source: ${saved.locationLabel}/${saved.displayName}"
+                        } else {
+                            "Saved in ${saved.locationLabel}/${saved.displayName} (folder read-only)"
+                        }
                         _uiState.update {
-                            it.copy(subtitleStatusBanner = "Generated & applied AI subtitles (${srtFile.name})")
+                            it.copy(subtitleStatusBanner = locHint)
                         }
                     }.onFailure { err ->
                         _uiState.update {
@@ -1557,13 +1562,18 @@ class PlaybackEngineHolder @Inject constructor(
                 beamWidth = prefs.asrBeamWidth
             ) { result ->
                 scope.launch {
-                    result.onSuccess { lrcFile ->
+                    result.onSuccess { saved ->
                         val parsed = withContext(Dispatchers.IO) {
-                            LyricsLoader.loadFromUri(context, Uri.fromFile(lrcFile), lrcFile.name)
+                            LyricsLoader.loadFromUri(context, Uri.parse(saved.uriString), saved.displayName)
                         }
                         if (parsed != null && _uiState.value.currentItem?.uri == targetUri) {
                             lyricsLoadedForUri = targetUri
-                            val labeled = parsed.copy(sourceLabel = "TinyASR AI (Beta)")
+                            val sourceTag = if (saved.savedBesideSource) {
+                                "TinyASR AI • ${saved.displayName}"
+                            } else {
+                                "TinyASR AI (app storage)"
+                            }
+                            val labeled = parsed.copy(sourceLabel = sourceTag)
                             _uiState.update {
                                 it.copy(
                                     lyrics = labeled,

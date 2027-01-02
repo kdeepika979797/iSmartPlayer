@@ -38,9 +38,77 @@ enum class AppThemeMode(
     val auraPrimary: Color = Color(0xFF4F8CFF),
     val auraSecondary: Color = Color(0xFF8B5CF6),
     val defaultAccent: AccentPalette? = null,
-    val isConceptTheme: Boolean = false
+    val isConceptTheme: Boolean = false,
+    val isGlassStyle: Boolean = false,
+    val isLightTheme: Boolean = false
 ) {
-    // Movie-Concept & Gen-Z Signature Themes
+    // Movie-Concept, Glass & iOS Signature Themes
+    IOS_LIGHT_GLASS(
+        displayName = "iOS Frost",
+        description = "Bright Cupertino liquid glass",
+        previewBg = Color(0xFFEAF1FB),
+        previewSurface = Color(0xFFFFFFFF),
+        previewText = Color(0xFF0F172A),
+        vibeTag = "iOS",
+        auraPrimary = Color(0xFF007AFF),
+        auraSecondary = Color(0xFF5856D6),
+        defaultAccent = AccentPalette.IOS_BLUE,
+        isConceptTheme = true,
+        isGlassStyle = true,
+        isLightTheme = true
+    ),
+    IOS_DARK_GLASS(
+        displayName = "iOS Obsidian",
+        description = "Dark Cupertino frosted glass",
+        previewBg = Color(0xFF0D0F14),
+        previewSurface = Color(0xFF1C2029),
+        previewText = Color(0xFFF5F7FA),
+        vibeTag = "iOS",
+        auraPrimary = Color(0xFF0A84FF),
+        auraSecondary = Color(0xFF64D2FF),
+        defaultAccent = AccentPalette.IOS_DARK_AZURE,
+        isConceptTheme = true,
+        isGlassStyle = true
+    ),
+    CLEAR_GLASS(
+        displayName = "Pure Crystal",
+        description = "Ultra-transparent hairline glass",
+        previewBg = Color(0xFF050D1A),
+        previewSurface = Color(0xFF0F223A),
+        previewText = Color(0xFFF6FBFF),
+        vibeTag = "CLEAR",
+        auraPrimary = Color(0xFFE0F2FE),
+        auraSecondary = Color(0xFF7DD3FC),
+        defaultAccent = AccentPalette.PURE_CRYSTAL,
+        isConceptTheme = true,
+        isGlassStyle = true
+    ),
+    VISION_SPATIAL(
+        displayName = "Spatial Glass",
+        description = "Translucent vision window UI",
+        previewBg = Color(0xFF0A1019),
+        previewSurface = Color(0xFF1A2433),
+        previewText = Color(0xFFF8FAFC),
+        vibeTag = "SPATIAL",
+        auraPrimary = Color(0xFFBFE6FF),
+        auraSecondary = Color(0xFFA78BFA),
+        defaultAccent = AccentPalette.SPATIAL_PLATINUM,
+        isConceptTheme = true,
+        isGlassStyle = true
+    ),
+    SAKURA_GLASS(
+        displayName = "Sakura Frost",
+        description = "Blossom petals & rose glass",
+        previewBg = Color(0xFF160B15),
+        previewSurface = Color(0xFF281525),
+        previewText = Color(0xFFFFF1F7),
+        vibeTag = "SAKURA",
+        auraPrimary = Color(0xFFF9A8D4),
+        auraSecondary = Color(0xFFFDA4AF),
+        defaultAccent = AccentPalette.SAKURA_BLOSSOM,
+        isConceptTheme = true,
+        isGlassStyle = true
+    ),
     LIQUID_GLASS(
         displayName = "Liquid Glass",
         description = "Crystal frosted transparent UI",
@@ -51,7 +119,8 @@ enum class AppThemeMode(
         auraPrimary = Color(0xFF7DD3FC),
         auraSecondary = Color(0xFFC4B5FD),
         defaultAccent = AccentPalette.CRYSTAL_GLASS,
-        isConceptTheme = true
+        isConceptTheme = true,
+        isGlassStyle = true
     ),
     LATVERIA_DOOM(
         displayName = "Latveria Doom",
@@ -223,6 +292,51 @@ enum class AccentPalette(
     val onSecondary: Color = Color.White
 ) {
     // Concept-inspired signature accents
+    IOS_BLUE(
+        displayName = "Cupertino Blue & Iris",
+        shortName = "iOS",
+        primary = Color(0xFF007AFF),
+        secondary = Color(0xFF5856D6),
+        tertiary = Color(0xFFFF375F),
+        onPrimary = Color.White,
+        onSecondary = Color.White
+    ),
+    IOS_DARK_AZURE(
+        displayName = "iOS Dark Azure",
+        shortName = "Azure",
+        primary = Color(0xFF0A84FF),
+        secondary = Color(0xFF64D2FF),
+        tertiary = Color(0xFFBF5AF2),
+        onPrimary = Color.White,
+        onSecondary = Color(0xFF031926)
+    ),
+    PURE_CRYSTAL(
+        displayName = "Pure Crystal Glass",
+        shortName = "Crystal",
+        primary = Color(0xFFE0F2FE),
+        secondary = Color(0xFF7DD3FC),
+        tertiary = Color(0xFFF0ABFC),
+        onPrimary = Color(0xFF051829),
+        onSecondary = Color(0xFF041D2E)
+    ),
+    SPATIAL_PLATINUM(
+        displayName = "Spatial Platinum",
+        shortName = "Spatial",
+        primary = Color(0xFFBFE6FF),
+        secondary = Color(0xFFA78BFA),
+        tertiary = Color(0xFF6EE7B7),
+        onPrimary = Color(0xFF0A1424),
+        onSecondary = Color(0xFF170D2E)
+    ),
+    SAKURA_BLOSSOM(
+        displayName = "Sakura Blossom",
+        shortName = "Sakura",
+        primary = Color(0xFFF9A8D4),
+        secondary = Color(0xFFFDA4AF),
+        tertiary = Color(0xFFFDE68A),
+        onPrimary = Color(0xFF2B0B1E),
+        onSecondary = Color(0xFF2E0D14)
+    ),
     CRYSTAL_GLASS(
         displayName = "Crystal Frosted Glass",
         shortName = "Glass",
@@ -426,7 +540,15 @@ private fun buildDarkColors(
     onError = Color.White
 )
 
-private fun buildLightColors(palette: AccentPalette): ColorScheme = lightColorScheme(
+private fun buildLightColors(
+    palette: AccentPalette,
+    bg: Color = Color(0xFFF4F6FB),
+    surface: Color = Color(0xFFFFFFFF),
+    surfaceVariant: Color = Color(0xFFEBF0F7),
+    surfaceHigh: Color = Color(0xFFE5ECF5),
+    outline: Color = Color(0xFFCBD5E1),
+    outlineVariant: Color = Color(0xFFE2E8F0)
+): ColorScheme = lightColorScheme(
     primary = palette.primary,
     onPrimary = palette.onPrimary,
     primaryContainer = palette.primary.copy(alpha = 0.14f),
@@ -436,19 +558,19 @@ private fun buildLightColors(palette: AccentPalette): ColorScheme = lightColorSc
     secondaryContainer = palette.secondary.copy(alpha = 0.14f),
     onSecondaryContainer = palette.secondary,
     tertiary = palette.tertiary,
-    background = Color(0xFFF4F6FB),
+    background = bg,
     onBackground = Color(0xFF0F172A),
-    surface = Color(0xFFFFFFFF),
+    surface = surface,
     onSurface = Color(0xFF0F172A),
-    surfaceVariant = Color(0xFFEBF0F7),
+    surfaceVariant = surfaceVariant,
     onSurfaceVariant = Color(0xFF475569),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLowest = surface,
     surfaceContainerLow = Color(0xFFF8FAFD),
-    surfaceContainer = Color(0xFFFFFFFF),
-    surfaceContainerHigh = Color(0xFFEFF3F9),
-    surfaceContainerHighest = Color(0xFFE5ECF5),
-    outline = Color(0xFFCBD5E1),
-    outlineVariant = Color(0xFFE2E8F0),
+    surfaceContainer = surface,
+    surfaceContainerHigh = surfaceVariant,
+    surfaceContainerHighest = surfaceHigh,
+    outline = outline,
+    outlineVariant = outlineVariant,
     error = SmartPlayerColors.Error,
     onError = Color.White
 )
@@ -553,12 +675,23 @@ private fun animateThemeColor(target: Color): Color {
 }
 
 private fun shapesForTheme(mode: AppThemeMode): Shapes = when (mode) {
+    AppThemeMode.IOS_LIGHT_GLASS,
+    AppThemeMode.IOS_DARK_GLASS -> Shapes(
+        extraSmall = RoundedCornerShape(10.dp),
+        small = RoundedCornerShape(14.dp),
+        medium = RoundedCornerShape(20.dp),
+        large = RoundedCornerShape(26.dp),
+        extraLarge = RoundedCornerShape(32.dp)
+    )
+    AppThemeMode.CLEAR_GLASS,
+    AppThemeMode.VISION_SPATIAL,
+    AppThemeMode.SAKURA_GLASS,
     AppThemeMode.LIQUID_GLASS -> Shapes(
         extraSmall = RoundedCornerShape(10.dp),
         small = RoundedCornerShape(16.dp),
         medium = RoundedCornerShape(22.dp),
-        large = RoundedCornerShape(26.dp),
-        extraLarge = RoundedCornerShape(32.dp)
+        large = RoundedCornerShape(28.dp),
+        extraLarge = RoundedCornerShape(34.dp)
     )
     AppThemeMode.LATVERIA_DOOM -> Shapes(
         extraSmall = CutCornerShape(4.dp),
@@ -620,6 +753,11 @@ private fun shapesForTheme(mode: AppThemeMode): Shapes = when (mode) {
 }
 
 private fun taglineForTheme(mode: AppThemeMode): String = when (mode) {
+    AppThemeMode.IOS_LIGHT_GLASS -> "Cupertino frosted pearl • Mesh light orbs • Specular rim"
+    AppThemeMode.IOS_DARK_GLASS -> "Dark Cupertino glass • Drifting ambient mesh • Soft sheen"
+    AppThemeMode.CLEAR_GLASS -> "Ultra-clear hairline panes • Caustic light • Crystal bokeh"
+    AppThemeMode.VISION_SPATIAL -> "Spatial window glass • Horizon rings • Platinum glow"
+    AppThemeMode.SAKURA_GLASS -> "Translucent rose glass • Drifting sakura petals • Dusk mist"
     AppThemeMode.LIQUID_GLASS -> "Crystal frosted transparent UI • Aurora ribbons • Prism bubbles"
     AppThemeMode.LATVERIA_DOOM -> "Arcane hex reactor • Forged armor sheen • Plasma embers"
     AppThemeMode.SPIDER_VERSE -> "Swinging spider • Live web shots • Glitch halftones"
@@ -642,9 +780,9 @@ fun ISmartPlayerTheme(
 ) {
     val context = LocalContext.current
     val systemDark = isSystemInDarkTheme()
-    val useDark = when (themeMode) {
-        AppThemeMode.LIGHT -> false
-        AppThemeMode.SYSTEM -> systemDark
+    val useDark = when {
+        themeMode.isLightTheme -> false
+        themeMode == AppThemeMode.SYSTEM -> systemDark
         else -> true
     }
 
@@ -657,6 +795,59 @@ fun ISmartPlayerTheme(
                 else -> base
             }
         }
+        themeMode == AppThemeMode.IOS_LIGHT_GLASS -> buildLightColors(
+            palette = accentPalette,
+            bg = Color(0xFFEAF1FB),
+            surface = Color(0xFFF6F9FE),
+            surfaceVariant = Color(0xFFE4ECF8),
+            surfaceHigh = Color(0xFFDCE6F5),
+            outline = Color(0xB3FFFFFF),
+            outlineVariant = Color(0x80CBD5E1)
+        )
+        themeMode == AppThemeMode.IOS_DARK_GLASS -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF0B0E14),
+            surface = Color(0xFF161A23),
+            surfaceVariant = Color(0xFF212633),
+            surfaceHigh = Color(0xFF2B3242),
+            outline = Color(0x66FFFFFF),
+            outlineVariant = Color(0x33FFFFFF),
+            onSurface = Color(0xFFF5F7FA),
+            onMuted = Color(0xFFAEB6C5)
+        )
+        themeMode == AppThemeMode.CLEAR_GLASS -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF040B16),
+            surface = Color(0xFF0B1C30),
+            surfaceVariant = Color(0xFF122B47),
+            surfaceHigh = Color(0xFF1A3C61),
+            outline = Color(0x99E0F2FE),
+            outlineVariant = Color(0x4DFFFFFF),
+            onSurface = Color(0xFFF6FBFF),
+            onMuted = Color(0xFFCAE3F7)
+        )
+        themeMode == AppThemeMode.VISION_SPATIAL -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF0A1019),
+            surface = Color(0xFF141D2B),
+            surfaceVariant = Color(0xFF1F2C40),
+            surfaceHigh = Color(0xFF293A54),
+            outline = Color(0x73E2E8F0),
+            outlineVariant = Color(0x38FFFFFF),
+            onSurface = Color(0xFFF8FAFC),
+            onMuted = Color(0xFFCBD5E1)
+        )
+        themeMode == AppThemeMode.SAKURA_GLASS -> buildDarkColors(
+            palette = accentPalette,
+            bg = Color(0xFF160B15),
+            surface = Color(0xFF241322),
+            surfaceVariant = Color(0xFF331B30),
+            surfaceHigh = Color(0xFF42243E),
+            outline = Color(0x73FBCFE8),
+            outlineVariant = Color(0x3DFDA4AF),
+            onSurface = Color(0xFFFFF1F7),
+            onMuted = Color(0xFFE5BFD2)
+        )
         themeMode == AppThemeMode.LIQUID_GLASS -> buildDarkColors(
             palette = accentPalette,
             bg = Color(0xFF07111E),
@@ -838,7 +1029,9 @@ fun ISmartPlayerTheme(
         isConceptTheme = themeMode.isConceptTheme,
         themeEffectsLevel = effectsLevel,
         cardAlpha = when {
-            themeMode == AppThemeMode.LIQUID_GLASS && effectsLevel != "OFF" -> 0.24f
+            themeMode == AppThemeMode.CLEAR_GLASS && effectsLevel != "OFF" -> 0.14f
+            themeMode == AppThemeMode.IOS_LIGHT_GLASS && effectsLevel != "OFF" -> 0.62f
+            themeMode.isGlassStyle && effectsLevel != "OFF" -> 0.24f
             themeMode.isConceptTheme && effectsLevel != "OFF" -> 0.78f
             themeMode == AppThemeMode.LIGHT -> 0.96f
             else -> 0.94f

@@ -24,10 +24,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
@@ -290,7 +296,15 @@ private fun ISmartPlayerAppRoot(
     }
 
     val atmosphere = LocalThemeAtmosphere.current
-    val isGlass = atmosphere.mode == AppThemeMode.LIQUID_GLASS
+    val isGlass = atmosphere.mode.isGlassStyle
+    val isLightGlass = isGlass && atmosphere.mode.isLightTheme
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val barBgColor = when {
+        isLightGlass -> Color.White.copy(alpha = 0.72f)
+        isGlass -> Color.White.copy(alpha = 0.10f)
+        atmosphere.isConceptTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+        else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+    }
     AnimatedCinemaBackdrop(enabled = currentRoute != Routes.VIDEO_PLAYER) {
         // Living floating motifs rendered behind interactive TopAppBar icons so icons stay crisp
         if (currentRoute != Routes.VIDEO_PLAYER) {
@@ -337,10 +351,10 @@ private fun ISmartPlayerAppRoot(
                                         Brush.horizontalGradient(
                                             if (isGlass) {
                                                 listOf(
-                                                    Color.White.copy(alpha = 0.08f),
-                                                    Color.White.copy(alpha = 0.62f),
+                                                    Color.White.copy(alpha = if (isLightGlass) 0.45f else 0.08f),
+                                                    Color.White.copy(alpha = if (isLightGlass) 0.92f else 0.62f),
                                                     atmosphere.auraPrimary.copy(alpha = 0.60f),
-                                                    Color.White.copy(alpha = 0.12f)
+                                                    Color.White.copy(alpha = if (isLightGlass) 0.45f else 0.12f)
                                                 )
                                             } else {
                                                 listOf(
@@ -354,13 +368,7 @@ private fun ISmartPlayerAppRoot(
                                     )
                             )
                         }
-                        NavigationBar(
-                            containerColor = when {
-                                isGlass -> Color.White.copy(alpha = 0.10f)
-                                atmosphere.isConceptTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
-                                else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-                            }
-                        ) {
+                        NavigationBar(containerColor = barBgColor) {
                             mainTabs.forEach { tab ->
                                 NavigationBarItem(
                                     selected = currentRoute == tab.route,
@@ -376,24 +384,31 @@ private fun ISmartPlayerAppRoot(
         ) { innerPadding ->
             Row(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
                 if (showChrome && useNavigationRail) {
+                    val compactRail = screenHeightDp < 440
                     NavigationRail(
-                        containerColor = when {
-                            isGlass -> Color.White.copy(alpha = 0.10f)
-                            atmosphere.isConceptTheme -> MaterialTheme.colorScheme.surface.copy(alpha = 0.80f)
-                            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
-                        }
+                        containerColor = barBgColor,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
                     ) {
-                        mainTabs.forEach { tab ->
-                            NavigationRailItem(
-                                selected = currentRoute == tab.route,
-                                onClick = { selectTab(tab.route) },
-                                icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                label = { Text(tab.label) }
-                            )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center
+                        ) {
+                            mainTabs.forEach { tab ->
+                                NavigationRailItem(
+                                    selected = currentRoute == tab.route,
+                                    onClick = { selectTab(tab.route) },
+                                    icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                    label = { Text(tab.label, maxLines = 1) },
+                                    alwaysShowLabel = !compactRail
+                                )
+                            }
                         }
                     }
                 }
-                Box(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     NavHost(
                         navController = navController,
                         startDestination = Routes.HOME,
@@ -526,6 +541,27 @@ private fun ISmartPlayerAppRoot(
                         val decoded = runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrDefault(encoded)
                         VideoInfoScreen(mediaUri = decoded, onBack = { navController.popBackStack() })
                     }
+                    }
+                    }
+                    AnimatedVisibility(
+                        visible = showMiniPlayer && useNavigationRail,
+                        enter = slideInVertically { it / 2 } + fadeIn(tween(220)),
+                        exit = slideOutVertically { it / 2 } + fadeOut(tween(180))
+                    ) {
+                        MiniPlayerBar(
+                            title = playbackState.currentItem?.title.orEmpty(),
+                            subtitle = playbackState.currentItem?.subtitle.orEmpty().ifBlank { playbackState.currentItem?.mediaType?.name.orEmpty() },
+                            artworkModel = playbackState.currentItem?.artworkUri,
+                            isPlaying = playbackState.isPlaying,
+                            progressFraction = playbackState.progressFraction,
+                            onTogglePlayPause = engineHolder::togglePlayPause,
+                            onNext = engineHolder::next,
+                            onClose = engineHolder::stopAndClear,
+                            onClick = {
+                                val dest = if (playbackState.currentItem?.mediaType == MediaType.AUDIO) Routes.MUSIC_PLAYER else Routes.VIDEO_PLAYER
+                                navController.navigate(dest)
+                            }
+                        )
                     }
                 }
             }

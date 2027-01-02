@@ -460,6 +460,7 @@ fun VideoPlayerScreen(
         val containerW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val containerH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val isCompact = maxWidth < 600.dp
+        val isShortHeight = maxHeight < 480.dp
 
         // 1. Video Surface (transformed by zoom & pan; internal subtitleView hidden so subs NEVER zoom!)
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -1132,11 +1133,11 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.displayCutout)
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                .padding(horizontal = 8.dp, vertical = if (isShortHeight) 4.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            IconButton(onClick = onBack, modifier = Modifier.size(44.dp)) {
+                            IconButton(onClick = onBack, modifier = Modifier.size(if (isShortHeight) 40.dp else 44.dp)) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
                             }
                             Column(
@@ -1335,8 +1336,8 @@ fun VideoPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 14.dp, vertical = if (isShortHeight) 4.dp else 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isShortHeight) 2.dp else 8.dp)
                         ) {
                             // Live Seek-Bar Thumbnail Preview Card
                             val durSafe = state.durationMs.coerceAtLeast(1L)
@@ -1431,18 +1432,21 @@ fun VideoPlayerScreen(
                                 ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(onClick = viewModel.engineHolder::previous, modifier = Modifier.size(46.dp)) {
-                                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(30.dp))
+                                val navBtnSize = if (isShortHeight) 38.dp else 46.dp
+                                val playBtnSize = if (isShortHeight) 48.dp else 64.dp
+                                val playIconSize = if (isShortHeight) 28.dp else 36.dp
+                                IconButton(onClick = viewModel.engineHolder::previous, modifier = Modifier.size(navBtnSize)) {
+                                    Icon(Icons.Rounded.SkipPrevious, "Previous", tint = Color.White, modifier = Modifier.size(if (isShortHeight) 24.dp else 30.dp))
                                 }
-                                IconButton(onClick = { viewModel.engineHolder.seekRelative(-seekStepMs) }, modifier = Modifier.size(46.dp)) {
-                                    Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(28.dp))
+                                IconButton(onClick = { viewModel.engineHolder.seekRelative(-seekStepMs) }, modifier = Modifier.size(navBtnSize)) {
+                                    Icon(Icons.Rounded.Replay10, "Rewind", tint = Color.White, modifier = Modifier.size(if (isShortHeight) 22.dp else 28.dp))
                                 }
                                 Surface(
                                     shape = CircleShape,
                                     color = Color.Transparent,
                                     shadowElevation = 8.dp,
                                     modifier = Modifier
-                                        .size(64.dp)
+                                        .size(playBtnSize)
                                         .graphicsLayer { scaleX = playScale; scaleY = playScale }
                                         .clip(CircleShape)
                                         .background(
@@ -1457,15 +1461,15 @@ fun VideoPlayerScreen(
                                             imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                             contentDescription = "Play/Pause",
                                             tint = MaterialTheme.colorScheme.onPrimary,
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(playIconSize)
                                         )
                                     }
                                 }
-                                IconButton(onClick = { viewModel.engineHolder.seekRelative(seekStepMs) }, modifier = Modifier.size(46.dp)) {
-                                    Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(28.dp))
+                                IconButton(onClick = { viewModel.engineHolder.seekRelative(seekStepMs) }, modifier = Modifier.size(navBtnSize)) {
+                                    Icon(Icons.Rounded.Forward10, "Forward", tint = Color.White, modifier = Modifier.size(if (isShortHeight) 22.dp else 28.dp))
                                 }
-                                IconButton(onClick = viewModel.engineHolder::next, modifier = Modifier.size(46.dp)) {
-                                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(30.dp))
+                                IconButton(onClick = viewModel.engineHolder::next, modifier = Modifier.size(navBtnSize)) {
+                                    Icon(Icons.Rounded.SkipNext, "Next", tint = Color.White, modifier = Modifier.size(if (isShortHeight) 24.dp else 30.dp))
                                 }
                             }
 
@@ -1653,8 +1657,15 @@ fun VideoPlayerScreen(
 
     // Speed Sheet (0.25x - 4.0x)
     if (showSpeedSheet) {
-        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val speedSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { showSpeedSheet = false }, sheetState = speedSheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 Text("Playback Speed (${Formatters.formatSpeed(state.playbackSpeed)})", style = MaterialTheme.typography.titleLarge)
                 Slider(
                     value = state.playbackSpeed,
@@ -1693,7 +1704,8 @@ fun VideoPlayerScreen(
         }
         val totalSubtitleCount = downloadedSubtitles.size + visibleExternalSubs.size + state.subtitleTracks.size
 
-        ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false }) {
+        val subtitleSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { showSubtitleSheet = false }, sheetState = subtitleSheetState) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2249,8 +2261,15 @@ fun VideoPlayerScreen(
 
     // Audio Sheet (with 200% Software Volume Boost slider!)
     if (showAudioSheet) {
-        ModalBottomSheet(onDismissRequest = { showAudioSheet = false }) {
-            Column(Modifier.padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val audioSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { showAudioSheet = false }, sheetState = audioSheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text("Audio Controls", style = MaterialTheme.typography.titleLarge)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Mono Audio Downmix")
@@ -2303,8 +2322,15 @@ fun VideoPlayerScreen(
 
     // Bookmarks Sheet
     if (showBookmarkSheet) {
-        ModalBottomSheet(onDismissRequest = { showBookmarkSheet = false }) {
-            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val bookmarkSheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(onDismissRequest = { showBookmarkSheet = false }, sheetState = bookmarkSheetState) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Bookmarks", style = MaterialTheme.typography.titleLarge)
                     Button(onClick = { viewModel.addBookmark("Mark ${Formatters.formatDuration(state.positionMs)}") }) {
@@ -2347,7 +2373,10 @@ fun VideoPlayerScreen(
             onDismissRequest = viewModel::dismissQualityPicker,
             title = { Text("Select Download Quality") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         state.currentItem?.title.orEmpty(),
                         style = MaterialTheme.typography.titleSmall,

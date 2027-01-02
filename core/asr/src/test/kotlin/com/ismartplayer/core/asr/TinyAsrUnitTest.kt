@@ -248,5 +248,21 @@ class TinyAsrUnitTest {
         assertThat(LookaheadCueLookup.findActiveSegment(segs, 6_200L)?.text).isEqualTo("Second line")
         assertThat(LookaheadCueLookup.findActiveSegment(segs, 12_000L)).isNull()
     }
+
+    @Test
+    fun sidecarWriter_buildsCleanSiblingFileNames() {
+        assertThat(
+            AsrSidecarWriter.buildSidecarFileName("Inception (2010).mkv", "en", "srt")
+        ).isEqualTo("Inception (2010).en.srt")
+
+        assertThat(
+            AsrSidecarWriter.buildSidecarFileName("Track: 01/Live?.mp3", "hi-Deva", ".LRC")
+        ).isEqualTo("Track_ 01_Live_.hi-Deva.lrc")
+
+        assertThat(
+            AsrSidecarWriter.buildSidecarFileName("   ", "te", "srt", fallbackHash = "abc123")
+        ).isEqualTo("abc123.te.srt")
+    }
 }
+
 
