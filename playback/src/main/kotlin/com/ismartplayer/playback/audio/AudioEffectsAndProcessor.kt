@@ -349,17 +349,15 @@ class LiveCaptionAudioTapProcessor : BaseAudioProcessor() {
 
     private val resampler = com.ismartplayer.core.asr.PcmResampler()
     private var scratch: ByteArray = ByteArray(0)
-    private var isFloatPcm: Boolean = false
+    private var pcmEncoding: Int = C.ENCODING_PCM_16BIT
 
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         return when (inputAudioFormat.encoding) {
-            C.ENCODING_PCM_16BIT -> {
-                isFloatPcm = false
-                resampler.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
-                inputAudioFormat
-            }
+            C.ENCODING_PCM_16BIT,
+            C.ENCODING_PCM_24BIT,
+            C.ENCODING_PCM_32BIT,
             C.ENCODING_PCM_FLOAT -> {
-                isFloatPcm = true
+                pcmEncoding = inputAudioFormat.encoding
                 resampler.configure(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
                 inputAudioFormat
             }
@@ -382,10 +380,11 @@ class LiveCaptionAudioTapProcessor : BaseAudioProcessor() {
             inputBuffer.get(scratch, 0, remaining)
             inputBuffer.position(savedPos)
 
-            val mono16k = if (isFloatPcm) {
-                resampler.pcmFloatBytesToMono16k(scratch, 0, remaining)
-            } else {
-                resampler.pcm16BytesToMono16k(scratch, 0, remaining)
+            val mono16k = when (pcmEncoding) {
+                C.ENCODING_PCM_FLOAT -> resampler.pcmFloatBytesToMono16k(scratch, 0, remaining)
+                C.ENCODING_PCM_24BIT -> resampler.pcm24BytesToMono16k(scratch, 0, remaining)
+                C.ENCODING_PCM_32BIT -> resampler.pcm32BytesToMono16k(scratch, 0, remaining)
+                else -> resampler.pcm16BytesToMono16k(scratch, 0, remaining)
             }
             if (mono16k.isNotEmpty()) {
                 callback(mono16k)

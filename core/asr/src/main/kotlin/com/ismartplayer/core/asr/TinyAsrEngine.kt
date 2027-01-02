@@ -52,6 +52,8 @@ class TinyAsrEngine @Inject constructor(
     private val committedWords = ArrayList<AsrWord>()
     private var openWords: List<AsrWord> = emptyList()
     private var tailWords: List<AsrWord> = emptyList()
+    private var clearCueOnNextWord: Boolean = false
+    @Volatile private var lastCaptionUpdateAtMs: Long = 0L
 
     fun startLiveCaptions(
         requestedLanguage: String,
@@ -102,6 +104,8 @@ class TinyAsrEngine @Inject constructor(
             committedWords.clear()
             openWords = emptyList()
             tailWords = emptyList()
+            clearCueOnNextWord = false
+            lastCaptionUpdateAtMs = 0L
 
             val loaded = modelManager.ensureModelsLoadedFor(targetLang)
             loaded.onFailure { err ->
@@ -162,9 +166,31 @@ class TinyAsrEngine @Inject constructor(
         drainLiveQueueAsync()
     }
 
+    /**
+     * Clears stale live captions after a pause in speech so old lines don't linger on screen.
+     */
+    fun clearStaleLiveCaptionIfIdle(idleTimeoutMs: Long = 3000L) {
+        if (!liveActive) return
+        val lastAt = lastCaptionUpdateAtMs
+        val currentText = _liveState.value.text
+        if (lastAt > 0L && currentText.isNotEmpty() && System.currentTimeMillis() - lastAt >= idleTimeoutMs) {
+            lastCaptionUpdateAtMs = 0L
+            _liveState.update { it.copy(text = "") }
+            worker.execute {
+                if (lastCaptionUpdateAtMs == 0L) {
+                    committedWords.clear()
+                    openWords = emptyList()
+                    tailWords = emptyList()
+                    clearCueOnNextWord = false
+                }
+            }
+        }
+    }
+
     fun resetLiveSessionForSeek() {
         if (!liveActive) return
         liveQueue.clear()
+        lastCaptionUpdateAtMs = 0L
         worker.execute {
             if (!liveActive) return@execute
             val modelsHandle = activeSessionModelsHandle
@@ -174,6 +200,7 @@ class TinyAsrEngine @Inject constructor(
             committedWords.clear()
             openWords = emptyList()
             tailWords = emptyList()
+            clearCueOnNextWord = false
             _liveState.update { it.copy(text = "") }
             activeSessionHandle = runCatching {
                 TinyAsrNative.nativeSessionNew(
@@ -190,6 +217,7 @@ class TinyAsrEngine @Inject constructor(
     fun stopLiveCaptions() {
         liveActive = false
         liveQueue.clear()
+        lastCaptionUpdateAtMs = 0L
         worker.execute {
             freeSessionLocked()
             committedWords.clear()
@@ -197,6 +225,7 @@ class TinyAsrEngine @Inject constructor(
             tailWords = emptyList()
             autoDetectBuffer.clear()
             autoDetectPending = false
+            clearCueOnNextWord = false
         }
         _liveState.value = LiveCaptionUiState(active = false)
     }
@@ -219,6 +248,7 @@ class TinyAsrEngine @Inject constructor(
             beamWidth = beamWidth.coerceIn(1, 4),
             extension = "srt",
             subDir = "generated_subtitles",
+            segmenter = { words -> TinyAsrFormatters.wordsToSegments(words) },
             formatter = { segments, _ -> TinyAsrFormatters.segmentsToSrt(segments) },
             onComplete = onComplete
         )
@@ -238,7 +268,10 @@ class TinyAsrEngine @Inject constructor(
             beamWidth = beamWidth.coerceIn(1, 4),
             extension = "lrc",
             subDir = "generated_lyrics",
-            formatter = { segments, title -> TinyAsrFormatters.segmentsToLrc(segments, title) },
+            segmenter = { words -> TinyAsrFormatters.wordsToLyricSegments(words) },
+            formatter = { segments, title ->
+                TinyAsrFormatters.segmentsToLrc(segments, title, instrumentalGapMs = 4000L)
+            },
             onComplete = onComplete
         )
     }
@@ -250,6 +283,7 @@ class TinyAsrEngine @Inject constructor(
         beamWidth: Int,
         extension: String,
         subDir: String,
+        segmenter: (List<AsrWord>) -> List<AsrSubtitleSegment>,
         formatter: (List<AsrSubtitleSegment>, String) -> String,
         onComplete: (Result<File>) -> Unit
     ) {
@@ -375,7 +409,8 @@ class TinyAsrEngine @Inject constructor(
                     error(note)
                 }
 
-                val segments = TinyAsrFormatters.wordsToSegments(words)
+                val safeWords = TinyAsrFormatters.sanitizeWords(words, durationMs / 1000.0)
+                val segments = segmenter(safeWords)
                 val formatted = formatter(segments, mediaTitle)
                 val outDir = File(context.filesDir, subDir).apply { mkdirs() }
                 val hash = mediaUri.hashCode().toUInt().toString(16)
@@ -439,6 +474,7 @@ class TinyAsrEngine @Inject constructor(
                                     committedWords.clear()
                                     openWords = emptyList()
                                     tailWords = emptyList()
+                                    clearCueOnNextWord = false
                                     activeSessionModelsHandle = newModels
                                     activeSessionLang = newLang
                                     activeSessionHandle = runCatching {
@@ -478,15 +514,30 @@ class TinyAsrEngine @Inject constructor(
     private fun handleLiveEventJson(eventsJson: String?) {
         if (eventsJson.isNullOrBlank()) return
         val events = TinyAsrJsonParser.parseSessionEvents(eventsJson)
+        val hasIncomingWords = events.replacedWords?.isNotEmpty() == true ||
+            events.committedWords.isNotEmpty() ||
+            events.openWords.isNotEmpty() ||
+            events.tailWords.isNotEmpty()
+
+        // Start a brand-new subtitle cue when speech resumes after a completed utterance (EOU)
+        // instead of gluing new sentences onto the previous cue like a ticker train.
+        if (clearCueOnNextWord && hasIncomingWords) {
+            committedWords.clear()
+            openWords = emptyList()
+            tailWords = emptyList()
+            clearCueOnNextWord = false
+        }
+
         if (events.replacedWords != null) {
             committedWords.clear()
-            committedWords.addAll(events.replacedWords)
+            committedWords.addAll(TinyAsrFormatters.trimWordsForNewCuePage(events.replacedWords))
         } else if (events.committedWords.isNotEmpty()) {
             committedWords.addAll(events.committedWords)
-            // Keep rolling memory bounded during multi-hour playback.
-            if (committedWords.size > 60) {
-                val drop = committedWords.size - 40
-                repeat(drop) { committedWords.removeAt(0) }
+            // When an utterance fills 2 subtitle lines (~74 chars), turn cleanly to a new page.
+            if (TinyAsrFormatters.joinWords(committedWords).length > 74) {
+                val nextPage = TinyAsrFormatters.trimWordsForNewCuePage(committedWords, maxChars = 74)
+                committedWords.clear()
+                committedWords.addAll(nextPage)
             }
         }
         if (events.hasPartial) {
@@ -496,9 +547,15 @@ class TinyAsrEngine @Inject constructor(
         if (events.endOfUtteranceProbability != null && events.endOfUtteranceProbability > 0.5) {
             openWords = emptyList()
             tailWords = emptyList()
+            clearCueOnNextWord = true
         }
-        val line = TinyAsrFormatters.buildLiveCaptionText(committedWords, openWords, tailWords)
-        _liveState.update { it.copy(text = line) }
+        if (hasIncomingWords) {
+            lastCaptionUpdateAtMs = System.currentTimeMillis()
+        }
+        val cue = TinyAsrFormatters.buildLiveCaptionText(committedWords, openWords, tailWords)
+        if (cue.isNotEmpty() || !clearCueOnNextWord) {
+            _liveState.update { it.copy(text = cue) }
+        }
     }
 
     private fun freeSessionLocked() {

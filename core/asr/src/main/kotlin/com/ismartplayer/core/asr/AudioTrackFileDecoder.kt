@@ -11,9 +11,15 @@ import java.io.File
 
 /**
  * Decodes the primary audio track of a local `content://` or `file://` media item into 16 kHz
- * mono float PCM chunks using Android's `MediaExtractor` + `MediaCodec`, faster than real time.
+ * mono float PCM chunks locked to container presentation timestamps (`presentationTimeUs`),
+ * handling 16-bit, 24-bit packed, 32-bit int, and 32-bit float PCM outputs.
  */
 object AudioTrackFileDecoder {
+
+    private const val SAMPLE_RATE_16K = TinyAsrConstants.SAMPLE_RATE_HZ
+    private const val MAX_INITIAL_LEAD_PAD_US = 60_000_000L // 60 s sanity cap against broadcast PTS bases
+    private const val MAX_GAP_PAD_SAMPLES = SAMPLE_RATE_16K * 30L // 30 s sanity cap per discontinuity
+    private const val SILENCE_THRESHOLD_SAMPLES = 640L // 40 ms gap threshold
 
     /**
      * Streams decoded mono 16 kHz float PCM arrays into [onChunk].
@@ -68,11 +74,41 @@ object AudioTrackFileDecoder {
                 sampleRateOrDefault(trackFormat),
                 channelsOrDefault(trackFormat)
             )
-            var isFloatPcm = false
+            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+
+            fun applyOutputFormat(outFmt: MediaFormat) {
+                val sr = sampleRateOrDefault(outFmt)
+                val ch = channelsOrDefault(outFmt)
+                pcmEncoding = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                    outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                ) {
+                    outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                } else {
+                    AudioFormat.ENCODING_PCM_16BIT
+                }
+                resampler.configure(sr, ch)
+            }
+
+            runCatching { applyOutputFormat(codec.outputFormat) }
+
             val bufferInfo = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
             var rawCopy = ByteArray(0)
+            val silenceBlock = FloatArray(4096)
+            var timelineOriginUs: Long? = null
+            var pushedSamples16k = 0L
+
+            fun emitSilenceSamples(count: Long, progress: Float) {
+                var remaining = count.coerceIn(0L, MAX_GAP_PAD_SAMPLES)
+                while (remaining > 0L) {
+                    if (isCancelled()) error("Cancelled")
+                    val n = minOf(remaining, silenceBlock.size.toLong()).toInt()
+                    onChunk(silenceBlock, n, progress)
+                    pushedSamples16k += n
+                    remaining -= n
+                }
+            }
 
             while (!outputDone) {
                 if (isCancelled()) error("Cancelled")
@@ -97,35 +133,52 @@ object AudioTrackFileDecoder {
                 val outIdx = codec.dequeueOutputBuffer(bufferInfo, 10_000L)
                 when {
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFmt = codec.outputFormat
-                        val sr = sampleRateOrDefault(outFmt)
-                        val ch = channelsOrDefault(outFmt)
-                        isFloatPcm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                            outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)
-                        ) {
-                            outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING) == AudioFormat.ENCODING_PCM_FLOAT
-                        } else false
-                        resampler.configure(sr, ch)
+                        applyOutputFormat(codec.outputFormat)
                     }
                     outIdx >= 0 -> {
+                        val isCodecConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
+                        if (!isCodecConfig && outBuf != null && bufferInfo.size > 0) {
+                            val ptsUs = bufferInfo.presentationTimeUs.coerceAtLeast(0L)
+                            val originUs = timelineOriginUs ?: run {
+                                // Keep timeline anchored at 0 for normal songs/videos with intro/priming offset
+                                // so generated LRC/SRT matches ExoPlayer's 0-based position; rebase only if a
+                                // broadcast container (e.g. MPEG-TS) carries an arbitrary >60 s base timestamp.
+                                val base = if (ptsUs > MAX_INITIAL_LEAD_PAD_US) ptsUs else 0L
+                                timelineOriginUs = base
+                                base
+                            }
+                            val relativePtsUs = (ptsUs - originUs).coerceAtLeast(0L)
+                            val progress = if (durationUs > 0L) {
+                                (relativePtsUs.toFloat() / durationUs.toFloat()).coerceIn(0f, 0.99f)
+                            } else 0f
+
+                            // Pad silence when container PTS jumps ahead of decoded sample count (encoder skip or gap).
+                            val expectedSample = (relativePtsUs * SAMPLE_RATE_16K.toLong()) / 1_000_000L
+                            val gapSamples = expectedSample - pushedSamples16k
+                            if (gapSamples > SILENCE_THRESHOLD_SAMPLES && gapSamples <= MAX_GAP_PAD_SAMPLES) {
+                                emitSilenceSamples(gapSamples, progress)
+                            }
+
                             outBuf.position(bufferInfo.offset)
                             outBuf.limit(bufferInfo.offset + bufferInfo.size)
                             if (rawCopy.size < bufferInfo.size) {
                                 rawCopy = ByteArray(bufferInfo.size)
                             }
                             outBuf.get(rawCopy, 0, bufferInfo.size)
-                            val mono16k = if (isFloatPcm) {
-                                resampler.pcmFloatBytesToMono16k(rawCopy, 0, bufferInfo.size)
-                            } else {
-                                resampler.pcm16BytesToMono16k(rawCopy, 0, bufferInfo.size)
+                            val mono16k = when (pcmEncoding) {
+                                AudioFormat.ENCODING_PCM_FLOAT ->
+                                    resampler.pcmFloatBytesToMono16k(rawCopy, 0, bufferInfo.size)
+                                AudioFormat.ENCODING_PCM_24BIT_PACKED ->
+                                    resampler.pcm24BytesToMono16k(rawCopy, 0, bufferInfo.size)
+                                AudioFormat.ENCODING_PCM_32BIT ->
+                                    resampler.pcm32BytesToMono16k(rawCopy, 0, bufferInfo.size)
+                                else ->
+                                    resampler.pcm16BytesToMono16k(rawCopy, 0, bufferInfo.size)
                             }
                             if (mono16k.isNotEmpty()) {
-                                val progress = if (durationUs > 0L) {
-                                    (bufferInfo.presentationTimeUs.toFloat() / durationUs.toFloat()).coerceIn(0f, 0.99f)
-                                } else 0f
                                 onChunk(mono16k, mono16k.size, progress)
+                                pushedSamples16k += mono16k.size
                             }
                         }
                         codec.releaseOutputBuffer(outIdx, false)

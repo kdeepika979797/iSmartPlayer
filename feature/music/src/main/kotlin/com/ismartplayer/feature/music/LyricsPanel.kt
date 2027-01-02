@@ -219,8 +219,14 @@ fun LyricsPanel(
                     horizontalArrangement = Arrangement.Center
                 ) {
                     TextButton(
+                        onClick = { onAdjustOffset(-1000L) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("-1s", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(
                         onClick = { onAdjustOffset(-500L) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
                         Text("-0.5s", style = MaterialTheme.typography.labelSmall)
                     }
@@ -242,9 +248,15 @@ fun LyricsPanel(
                     }
                     TextButton(
                         onClick = { onAdjustOffset(500L) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
                     ) {
                         Text("+0.5s", style = MaterialTheme.typography.labelSmall)
+                    }
+                    TextButton(
+                        onClick = { onAdjustOffset(1000L) },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("+1s", style = MaterialTheme.typography.labelSmall)
                     }
                 }
             }

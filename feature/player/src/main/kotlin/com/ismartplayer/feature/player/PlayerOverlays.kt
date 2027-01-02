@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -206,10 +207,12 @@ fun AssSubtitleOverlay(
             val lineHeightSp = if (useUserStyle) (userFontSizeSp.coerceIn(10f, 42f) * 1.28f).sp else 22.sp
             val bgColor = if (useUserStyle) userBgColor else Color.Black.copy(alpha = 0.28f)
 
-            Box(modifier = posModifier) {
+            val maxCueWidthDp = (maxWidth * 0.86f).coerceAtLeast(220.dp)
+            Box(modifier = posModifier.widthIn(max = maxCueWidthDp)) {
                 Text(
                     text = annotated,
                     textAlign = textAlign,
+                    softWrap = true,
                     style = TextStyle(lineHeight = lineHeightSp),
                     modifier = Modifier
                         .background(bgColor, RoundedCornerShape(6.dp))

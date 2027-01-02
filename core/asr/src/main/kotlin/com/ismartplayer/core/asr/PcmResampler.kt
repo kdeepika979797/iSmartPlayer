@@ -58,6 +58,50 @@ class PcmResampler(
     }
 
     /**
+     * Converts little-endian 24-bit packed interleaved PCM bytes into mono 16 kHz float samples.
+     */
+    fun pcm24BytesToMono16k(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): FloatArray {
+        val bytesPerFrame = inputChannels * 3
+        if (length < bytesPerFrame || bytesPerFrame <= 0) return FloatArray(0)
+        val frameCount = length / bytesPerFrame
+        val mono = FloatArray(frameCount)
+        val scale = (1.0f / inputChannels.toFloat()) / 8388608.0f
+        var pos = offset
+        for (f in 0 until frameCount) {
+            var sum = 0f
+            for (ch in 0 until inputChannels) {
+                val b0 = data[pos].toInt() and 0xFF
+                val b1 = (data[pos + 1].toInt() and 0xFF) shl 8
+                val b2 = data[pos + 2].toInt() shl 16
+                sum += (b0 or b1 or b2).toFloat()
+                pos += 3
+            }
+            mono[f] = (sum * scale).coerceIn(-1f, 1f)
+        }
+        return resampleMonoTo16k(mono)
+    }
+
+    /**
+     * Converts little-endian 32-bit integer interleaved PCM bytes into mono 16 kHz float samples.
+     */
+    fun pcm32BytesToMono16k(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): FloatArray {
+        val bytesPerFrame = inputChannels * 4
+        if (length < bytesPerFrame || bytesPerFrame <= 0) return FloatArray(0)
+        val frameCount = length / bytesPerFrame
+        val buf = ByteBuffer.wrap(data, offset, frameCount * bytesPerFrame).order(ByteOrder.LITTLE_ENDIAN)
+        val mono = FloatArray(frameCount)
+        val scale = (1.0 / inputChannels.toDouble()) / 2147483648.0
+        for (f in 0 until frameCount) {
+            var sum = 0.0
+            for (ch in 0 until inputChannels) {
+                sum += buf.int.toDouble()
+            }
+            mono[f] = (sum * scale).toFloat().coerceIn(-1f, 1f)
+        }
+        return resampleMonoTo16k(mono)
+    }
+
+    /**
      * Converts little-endian 32-bit float interleaved PCM bytes into mono 16 kHz float samples.
      */
     fun pcmFloatBytesToMono16k(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): FloatArray {

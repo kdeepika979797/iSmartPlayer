@@ -1244,7 +1244,11 @@ class PlaybackEngineHolder @Inject constructor(
                     } else {
                         emptyList()
                     }
-                    val activeLyric = st.lyrics?.activeLineIndex(pos, st.lyricsOffsetMs) ?: -1
+                    if (st.liveCaption.active) {
+                        tinyAsrEngine.clearStaleLiveCaptionIfIdle(3000L)
+                    }
+                    val lyricPos = (pos - st.audioDelayMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+                    val activeLyric = st.lyrics?.activeLineIndex(lyricPos, st.lyricsOffsetMs) ?: -1
 
                     // Only emit when values actually changed so paused/idle screens don't recompose endlessly.
                     if (pos != st.positionMs ||

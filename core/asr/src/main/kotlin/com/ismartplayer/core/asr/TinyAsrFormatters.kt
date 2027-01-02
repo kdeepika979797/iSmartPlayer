@@ -3,10 +3,14 @@ package com.ismartplayer.core.asr
 import java.util.Locale
 
 /**
- * Pure-Kotlin helpers converting TinyASR word-level timestamps into readable live captions,
- * `.srt` subtitle files, and `.lrc` synced lyrics files.
+ * Pure-Kotlin helpers converting TinyASR word-level timestamps into balanced cinema-style
+ * 2-line live captions, `.srt` subtitle files, and tightly synced `.lrc` lyrics files.
  */
 object TinyAsrFormatters {
+
+    private val tightPunctChars = setOf(',', '.', '!', '?', ';', ':', ')', ']', '}', '।', '。', '，', '！', '？')
+    private val sentenceEndChars = setOf('.', '!', '?', '।', '。', '！', '？')
+    private val clauseEndChars = setOf(',', ';', ':', '—', '–', '،', '；', '：')
 
     fun joinWords(words: List<AsrWord>): String {
         if (words.isEmpty()) return ""
@@ -22,7 +26,7 @@ object TinyAsrFormatters {
             if (cleaned.isEmpty()) continue
             val attachTight = w.join ||
                 sb.isEmpty() ||
-                cleaned.first() in setOf(',', '.', '!', '?', ';', ':', ')', ']', '}', '।', '。', '，', '！', '？')
+                cleaned.first() in tightPunctChars
             if (!attachTight && sb.last() != ' ') {
                 sb.append(' ')
             }
@@ -32,15 +36,42 @@ object TinyAsrFormatters {
     }
 
     /**
-     * Groups word timestamps into timed subtitle/lyric segments splitting on paragraph breaks,
-     * speech pauses, sentence punctuation, max character length, or max cue duration.
+     * Clamps bogus/non-finite/backwards word timestamps (seen occasionally in upstream TinyASR
+     * edge cases) so one bad token cannot skew an entire `.srt` or `.lrc` timeline.
+     */
+    fun sanitizeWords(words: List<AsrWord>, mediaDurationSec: Double = 0.0): List<AsrWord> {
+        if (words.isEmpty()) return emptyList()
+        val maxAllowedSec = if (mediaDurationSec > 0.0 && mediaDurationSec.isFinite()) {
+            mediaDurationSec + 3.0
+        } else {
+            24.0 * 3600.0
+        }
+        var lastValidEnd = 0.0
+        val out = ArrayList<AsrWord>(words.size)
+        for (w in words) {
+            val rawStart = if (w.startSec.isFinite() && w.startSec in 0.0..maxAllowedSec) w.startSec else lastValidEnd
+            val clampedStart = if (rawStart + 0.05 < lastValidEnd && lastValidEnd - rawStart > 2.0) {
+                lastValidEnd
+            } else {
+                rawStart.coerceIn(0.0, maxAllowedSec)
+            }
+            val rawEnd = if (w.endSec.isFinite() && w.endSec in 0.0..maxAllowedSec) w.endSec else clampedStart + 0.25
+            val clampedEnd = rawEnd.coerceIn(clampedStart, maxAllowedSec)
+            out.add(w.copy(startSec = clampedStart, endSec = clampedEnd))
+            if (clampedEnd > lastValidEnd) lastValidEnd = clampedEnd
+        }
+        return out
+    }
+
+    /**
+     * Groups word timestamps into timed subtitle segments tuned for balanced 2-line movie cues.
      */
     fun wordsToSegments(
         words: List<AsrWord>,
-        maxChars: Int = 78,
-        maxDurationMs: Long = 5200L,
-        pauseSplitMs: Long = 900L,
-        minDisplayMs: Long = 900L
+        maxChars: Int = 68,
+        maxDurationMs: Long = 4200L,
+        pauseSplitMs: Long = 650L,
+        minDisplayMs: Long = 850L
     ): List<AsrSubtitleSegment> {
         if (words.isEmpty()) return emptyList()
         val segments = mutableListOf<AsrSubtitleSegment>()
@@ -78,9 +109,12 @@ object TinyAsrFormatters {
                 val bucketDurationMs = ((word.endSec - bucket.first().startSec) * 1000.0).toLong()
                 val currentLen = joinWords(bucket).length
                 val projectedLen = currentLen + clean.length + 1
-                val prevEndsSentence = prev.text.trimEnd().lastOrNull() in setOf('.', '!', '?', '।', '。', '！', '？')
+                val prevTrim = prev.text.trimEnd()
+                val prevEndsSentence = prevTrim.lastOrNull() in sentenceEndChars
+                val prevEndsClause = prevTrim.lastOrNull() in clauseEndChars
                 if (gapMs >= pauseSplitMs ||
-                    (prevEndsSentence && currentLen >= 24) ||
+                    (prevEndsSentence && currentLen >= 16) ||
+                    (prevEndsClause && currentLen >= 34) ||
                     projectedLen > maxChars ||
                     bucketDurationMs >= maxDurationMs
                 ) {
@@ -91,7 +125,6 @@ object TinyAsrFormatters {
         }
         flush()
 
-        // Ensure sequential cues never overlap on screen.
         if (segments.size <= 1) return segments
         return segments.mapIndexed { idx, seg ->
             val nextStart = segments.getOrNull(idx + 1)?.startMs
@@ -103,6 +136,19 @@ object TinyAsrFormatters {
         }
     }
 
+    /**
+     * Tighter phrase segmentation tailored for synced `.lrc` song lyrics (shorter lines, faster
+     * phrase breaks, no multi-sentence bundling).
+     */
+    fun wordsToLyricSegments(words: List<AsrWord>): List<AsrSubtitleSegment> =
+        wordsToSegments(
+            words = words,
+            maxChars = 46,
+            maxDurationMs = 3400L,
+            pauseSplitMs = 500L,
+            minDisplayMs = 350L
+        )
+
     fun segmentsToSrt(segments: List<AsrSubtitleSegment>): String {
         if (segments.isEmpty()) return ""
         val sb = StringBuilder()
@@ -112,63 +158,133 @@ object TinyAsrFormatters {
                 .append(" --> ")
                 .append(formatSrtTime(seg.endMs))
                 .append('\n')
-            sb.append(wrapSubtitleLines(seg.text)).append("\n\n")
+            sb.append(wrapSubtitleLines(seg.text, maxLineChars = 36)).append("\n\n")
         }
         return sb.toString()
     }
 
-    fun segmentsToLrc(segments: List<AsrSubtitleSegment>, title: String = ""): String {
+    /**
+     * Emits `.lrc` lyrics inserting blank instrumental markers whenever silence/music lasts
+     * at least [instrumentalGapMs] so the UI clears the previous lyric during intros/solos.
+     */
+    fun segmentsToLrc(
+        segments: List<AsrSubtitleSegment>,
+        title: String = "",
+        instrumentalGapMs: Long = 4000L
+    ): String {
         if (segments.isEmpty()) return ""
         val sb = StringBuilder()
         if (title.isNotBlank()) {
             sb.append("[ti:").append(title.replace("]", "")).append("]\n")
         }
         sb.append("[by:iSmartPlayer TinyASR (Beta)]\n")
+        if (segments.first().startMs >= instrumentalGapMs) {
+            sb.append("[00:00.00]\n")
+        }
+        var prevEndMs: Long? = null
         for (seg in segments) {
+            if (prevEndMs != null && seg.startMs - prevEndMs >= instrumentalGapMs) {
+                sb.append('[')
+                    .append(formatLrcTime(prevEndMs + 400L))
+                    .append("]\n")
+            }
             sb.append('[')
                 .append(formatLrcTime(seg.startMs))
                 .append(']')
                 .append(seg.text.replace('\n', ' '))
                 .append('\n')
+            prevEndMs = maxOf(seg.endMs, seg.startMs + 600L)
         }
         return sb.toString()
     }
 
     /**
-     * Produces a crisp rolling 2-line caption window from live session words.
+     * Trims committed utterance words cleanly onto a fresh subtitle page (preferring sentence or
+     * clause boundaries) so live captions paginate like TV/movie subtitles instead of sliding
+     * horizontally like a ticker tape.
+     */
+    fun trimWordsForNewCuePage(words: List<AsrWord>, maxChars: Int = 74): List<AsrWord> {
+        if (words.isEmpty()) return emptyList()
+        if (joinWords(words).length <= maxChars) return words
+
+        // Prefer dropping everything up to the last sentence boundary.
+        val lastSentenceIdx = words.indexOfLast { it.text.trimEnd().lastOrNull() in sentenceEndChars }
+        if (lastSentenceIdx in 0 until words.lastIndex) {
+            val tail = words.subList(lastSentenceIdx + 1, words.size).toList()
+            if (joinWords(tail).length <= maxChars) return tail
+        }
+
+        // Otherwise keep the trailing clause/words that fit comfortably on a fresh 2-line cue.
+        val result = ArrayList<AsrWord>()
+        var idx = words.lastIndex
+        while (idx >= 0) {
+            val candidate = listOf(words[idx]) + result
+            if (result.isNotEmpty() && joinWords(candidate).length > maxChars / 2 + 12) break
+            result.add(0, words[idx])
+            if (idx > 0 && words[idx - 1].text.trimEnd().lastOrNull() in clauseEndChars && result.size >= 2) {
+                break
+            }
+            idx--
+        }
+        return result
+    }
+
+    /**
+     * Produces a crisp, balanced 1-or-2-line subtitle cue (using `\n`) for the live caption overlay.
+     * Never slices mid-word from the left like a scrolling ticker.
      */
     fun buildLiveCaptionText(
         committedWords: List<AsrWord>,
         openWords: List<AsrWord>,
         tailWords: List<AsrWord>,
-        maxChars: Int = 92
+        maxLineChars: Int = 38,
+        maxLines: Int = 2
     ): String {
         val merged = ArrayList<AsrWord>(committedWords.size + openWords.size + tailWords.size)
-        merged.addAll(committedWords.takeLast(18))
+        merged.addAll(committedWords)
         merged.addAll(openWords)
         merged.addAll(tailWords)
-        val joined = joinWords(merged)
-        if (joined.length <= maxChars) return joined
-        val trimmed = joined.takeLast(maxChars)
-        val spaceIdx = trimmed.indexOf(' ')
-        return if (spaceIdx in 1..18) trimmed.substring(spaceIdx + 1) else trimmed
+        val maxTotal = maxLineChars * maxLines
+        val paged = if (joinWords(merged).length > maxTotal) {
+            trimWordsForNewCuePage(merged, maxTotal)
+        } else {
+            merged
+        }
+        val joined = joinWords(paged)
+        if (joined.isEmpty()) return ""
+        return wrapSubtitleLines(joined, maxLineChars = maxLineChars, maxLines = maxLines)
     }
 
-    private fun wrapSubtitleLines(text: String, maxLineChars: Int = 42): String {
-        val clean = text.trim()
-        if (clean.length <= maxLineChars || clean.contains('\n')) return clean
-        val mid = clean.length / 2
-        val leftSpace = clean.lastIndexOf(' ', mid)
-        val rightSpace = clean.indexOf(' ', mid)
+    /**
+     * Wraps subtitle text into up to [maxLines] balanced lines without breaking words.
+     */
+    fun wrapSubtitleLines(text: String, maxLineChars: Int = 38, maxLines: Int = 2): String {
+        val clean = text.replace('\n', ' ').replace(Regex("\\s+"), " ").trim()
+        if (clean.length <= maxLineChars || maxLines <= 1) return clean
+
+        val target = clean.length / 2
+        // Prefer breaking near the middle after punctuation, else nearest space to center.
+        val leftSpace = clean.lastIndexOf(' ', target)
+        val rightSpace = clean.indexOf(' ', target)
         val splitIdx = when {
-            leftSpace > 0 && rightSpace > 0 ->
-                if (mid - leftSpace <= rightSpace - mid) leftSpace else rightSpace
+            leftSpace > 0 && rightSpace > 0 -> {
+                val leftPunct = clean[leftSpace - 1] in clauseEndChars || clean[leftSpace - 1] in sentenceEndChars
+                val rightPunct = clean[rightSpace - 1] in clauseEndChars || clean[rightSpace - 1] in sentenceEndChars
+                when {
+                    leftPunct && (target - leftSpace) <= 12 -> leftSpace
+                    rightPunct && (rightSpace - target) <= 12 -> rightSpace
+                    (target - leftSpace) <= (rightSpace - target) -> leftSpace
+                    else -> rightSpace
+                }
+            }
             leftSpace > 0 -> leftSpace
             rightSpace > 0 -> rightSpace
             else -> -1
         }
         return if (splitIdx > 0) {
-            clean.substring(0, splitIdx).trimEnd() + "\n" + clean.substring(splitIdx + 1).trimStart()
+            val line1 = clean.substring(0, splitIdx).trimEnd()
+            val line2 = clean.substring(splitIdx + 1).trimStart()
+            "$line1\n$line2"
         } else {
             clean
         }
