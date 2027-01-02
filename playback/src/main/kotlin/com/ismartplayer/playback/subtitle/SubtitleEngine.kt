@@ -1,7 +1,10 @@
 package com.ismartplayer.playback.subtitle
 
+import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.documentfile.provider.DocumentFile
 import com.ismartplayer.core.common.format.Formatters
 import com.ismartplayer.core.common.media.MediaFormats
@@ -129,15 +132,15 @@ object SubtitleEngine {
             }
         } else if (uri.scheme == "content") {
             // Scoped-storage MediaStore sibling lookup (finds Movie.srt, Movie.en.srt, etc.)
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 runCatching {
                     var relativePath: String? = null
                     var displayName: String? = null
                     context.contentResolver.query(
                         uri,
                         arrayOf(
-                            android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                            android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+                            MediaStore.MediaColumns.RELATIVE_PATH,
+                            MediaStore.MediaColumns.DISPLAY_NAME
                         ),
                         null,
                         null,
@@ -152,14 +155,14 @@ object SubtitleEngine {
                     val fileBase = displayName?.let { Formatters.stripExtension(it).lowercase(Locale.ROOT) }.orEmpty()
                     val matchBase = fileBase.ifBlank { baseName }
                     if (!folder.isNullOrBlank() && matchBase.isNotBlank()) {
-                        val filesUri = android.provider.MediaStore.Files.getContentUri("external")
+                        val filesUri = MediaStore.Files.getContentUri("external")
                         context.contentResolver.query(
                             filesUri,
                             arrayOf(
-                                android.provider.MediaStore.MediaColumns._ID,
-                                android.provider.MediaStore.MediaColumns.DISPLAY_NAME
+                                MediaStore.MediaColumns._ID,
+                                MediaStore.MediaColumns.DISPLAY_NAME
                             ),
-                            "${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} = ? AND LOWER(${android.provider.MediaColumns.DISPLAY_NAME}) LIKE ?",
+                            "${MediaStore.MediaColumns.RELATIVE_PATH} = ? AND LOWER(${MediaStore.MediaColumns.DISPLAY_NAME}) LIKE ?",
                             arrayOf(folder, "${matchBase}%"),
                             null
                         )?.use { cursor ->
@@ -171,7 +174,7 @@ object SubtitleEngine {
                                 ) {
                                     results.add(
                                         ExternalSubtitleFile(
-                                            uri = android.content.ContentUris.withAppendedId(filesUri, id).toString(),
+                                            uri = ContentUris.withAppendedId(filesUri, id).toString(),
                                             displayName = name,
                                             formatLabel = Formatters.extensionOf(name).uppercase(Locale.ROOT),
                                             mimeType = MediaFormats.subtitleMimeType(name)
